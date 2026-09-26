@@ -426,6 +426,29 @@ def subprocess_check_output(cmd, **kwargs):
     return subprocess.check_output(cmd, **kwargs)
 
 
+def test_qinstallmessagehandler():
+    """QtCompat.qInstallMessageHandler installs a working message handler"""
+    from Qt import QtCompat, QtCore
+
+    received = []
+
+    def handler(msgType, logContext, msg):
+        received.append((msgType, logContext, msg))
+
+    QtCompat.qInstallMessageHandler(handler)
+    try:
+        # Make Qt log a warning instead of calling `QtCore.qDebug`. Calling that
+        # from python corrupts memory and randomly segfaults in PyQt5 5.15.12+.
+        QtCore.QObject().startTimer(-1)
+    finally:
+        QtCompat.qInstallMessageHandler(None)
+
+    assert received, "Message handler was never invoked"
+    msgType, logContext, msg = received[0]
+    assert isinstance(msg, str), "Expected msg to be str, got %r" % type(msg)
+    assert "negative interval" in msg
+
+
 @contextlib.contextmanager
 def auto_close_dialog(method="accept"):
     """A context that closes any QDialog opened inside it without showing it.
