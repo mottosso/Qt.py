@@ -1391,7 +1391,6 @@ _misplaced_members = {
             "QtCompat.qInstallMessageHandler",
             _qInstallMessageHandler,
         ],
-        "QtCore.QRegularExpression": "QtCore.QRegExp",
         "QtStateMachine.QAbstractState": "QtStateMachine.QAbstractState",
         "QtStateMachine.QAbstractTransition": "QtStateMachine.QAbstractTransition",
         "QtStateMachine.QEventTransition": "QtStateMachine.QEventTransition",
@@ -1408,12 +1407,6 @@ _misplaced_members = {
         "QtGui.QAction": [True, "QtGui.QAction", "QtWidgets.QAction"],
         "QtGui.QActionGroup": [True, "QtGui.QActionGroup", "QtWidgets.QActionGroup"],
         "QtWidgets.QFileSystemModel": "QtWidgets.QFileSystemModel",
-        # QRegExpValidator is removed in Qt.py 2.1, use QRegularExpressionValidator
-        "QtGui.QRegularExpressionValidator": [
-            True,
-            "QtGui.QRegularExpressionValidator",
-            "QtGui.QRegExpValidator",
-        ],
         "QtGui.QShortcut": [True, "QtGui.QShortcut", "QtWidgets.QShortcut"],
         "QtGui.QUndoCommand": [True, "QtGui.QUndoCommand", "QtWidgets.QUndoCommand"],
         "QtGui.QUndoGroup": [True, "QtGui.QUndoGroup", "QtWidgets.QUndoGroup"],
@@ -1444,7 +1437,6 @@ _misplaced_members = {
             "QtCompat.qInstallMessageHandler",
             _qInstallMessageHandler,
         ],
-        "QtCore.QRegularExpression": "QtCore.QRegExp",
         # Note: PyQt6 6.7 and lower don't include QtStateMachine so these will not
         # resolve in those environments, but this enables support for PyQt6 6.8+.
         "QtStateMachine.QAbstractState": "QtStateMachine.QAbstractState",
@@ -1461,12 +1453,6 @@ _misplaced_members = {
         "QtGui.QAction": [True, "QtGui.QAction", "QtWidgets.QAction"],
         "QtGui.QActionGroup": [True, "QtGui.QActionGroup", "QtWidgets.QActionGroup"],
         "QtGui.QFileSystemModel": "QtWidgets.QFileSystemModel",
-        # QRegExpValidator is removed in Qt.py 2.1, use QRegularExpressionValidator
-        "QtGui.QRegularExpressionValidator": [
-            True,
-            "QtGui.QRegularExpressionValidator",
-            "QtGui.QRegExpValidator",
-        ],
         "QtGui.QShortcut": [True, "QtGui.QShortcut", "QtWidgets.QShortcut"],
         "QtGui.QUndoCommand": [True, "QtGui.QUndoCommand", "QtWidgets.QUndoCommand"],
         "QtGui.QUndoGroup": [True, "QtGui.QUndoGroup", "QtWidgets.QUndoGroup"],
@@ -1495,7 +1481,6 @@ _misplaced_members = {
             "QtCompat.qInstallMessageHandler",
             _qInstallMessageHandler,
         ],
-        "QtCore.QRegExp": "QtCore.QRegExp",
         "QtCore.QAbstractState": "QtStateMachine.QAbstractState",
         "QtCore.QAbstractTransition": "QtStateMachine.QAbstractTransition",
         "QtCore.QEventTransition": "QtStateMachine.QEventTransition",
@@ -1511,8 +1496,6 @@ _misplaced_members = {
         "QtGui.QAbstractOpenGLFunctions": "QtOpenGL.QAbstractOpenGLFunctions",
         "QtWidgets.QFileSystemModel": "QtWidgets.QFileSystemModel",
         "QtGui.QOpenGLBuffer": "QtOpenGL.QOpenGLBuffer",
-        "QtGui.QRegExpValidator": "QtGui.QRegExpValidator",
-        "QtGui.QRegularExpressionValidator": "QtGui.QRegularExpressionValidator",
         # Older versions of PySide2 still left this in QtGui, this accounts for those too
         "QtGui.QStringListModel": "QtCore.QStringListModel",
         "QtOpenGLFunctions.QOpenGLFunctions_2_0": "QtOpenGL.QOpenGLFunctions_2_0",
@@ -1562,7 +1545,6 @@ _misplaced_members = {
             "QtCompat.qInstallMessageHandler",
             _qInstallMessageHandler,
         ],
-        "QtCore.QRegExp": "QtCore.QRegExp",
         "QtCore.QAbstractState": "QtStateMachine.QAbstractState",
         "QtCore.QAbstractTransition": "QtStateMachine.QAbstractTransition",
         "QtCore.QEventTransition": "QtStateMachine.QEventTransition",
@@ -1576,8 +1558,6 @@ _misplaced_members = {
         "QtGui.QAbstractOpenGLFunctions": "QtOpenGL.QAbstractOpenGLFunctions",
         "QtWidgets.QFileSystemModel": "QtWidgets.QFileSystemModel",
         "QtGui.QOpenGLBuffer": "QtOpenGL.QOpenGLBuffer",
-        "QtGui.QRegExpValidator": "QtGui.QRegExpValidator",
-        "QtGui.QRegularExpressionValidator": "QtGui.QRegularExpressionValidator",
         "QtSvg.QGraphicsSvgItem": "QtSvg.QGraphicsSvgItem",
         "QtSvg.QSvgWidget": "QtSvg.QSvgWidget",
         "QtWidgets.QAction": [True, "QtWidgets.QAction", "QtGui.QAction"],

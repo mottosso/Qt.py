@@ -1494,9 +1494,6 @@ def test_misplaced():
     # This effectively does this comparison
     #   `assert Qt.QtGui.QAction == Qt.QtWidgets.QAction`
     for src, dests in multi_dests.items():
-        if src == "QtGui.QRegularExpressionValidator" and (Qt.IsPySide2 or Qt.IsPyQt5):
-            # In Qt5 QRegExpValidator is its own class, not an alias
-            continue
         src_obj = from_dot_str(src)
         for dest in dests:
             dest_obj = from_dot_str(dest)
