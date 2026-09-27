@@ -94,6 +94,7 @@ _common_members = {
         "QBuffer",
         "QByteArray",
         "QByteArrayMatcher",
+        "QCalendar",
         "QCborError",
         "QCborKnownTags",
         "QCborSimpleType",
@@ -110,6 +111,7 @@ _common_members = {
         "QDataStream",
         "QDate",
         "QDateTime",
+        "QDeadlineTimer",
         "QDir",
         "QDirIterator",
         "QDynamicPropertyChangeEvent",
@@ -168,6 +170,7 @@ _common_members = {
         "QReadWriteLock",
         "QRect",
         "QRectF",
+        "QRecursiveMutex",
         "QRegularExpression",
         "QRegularExpressionMatch",
         "QRegularExpressionMatchIterator",
@@ -248,6 +251,8 @@ _common_members = {
         "QClipboard",
         "QCloseEvent",
         "QColor",
+        "QColorConstants",
+        "QColorSpace",
         "QConicalGradient",
         "QContextMenuEvent",
         "QCursor",
@@ -329,6 +334,7 @@ _common_members = {
         "QRasterWindow",
         "QRawFont",
         "QRegion",
+        "QRegularExpressionValidator",
         "QResizeEvent",
         "QScreen",
         "QScrollEvent",
@@ -400,8 +406,10 @@ _common_members = {
         "QHelpEngineCore",
         "QHelpFilterData",
         "QHelpFilterEngine",
+        "QHelpFilterSettingsWidget",
         "QHelpIndexModel",
         "QHelpIndexWidget",
+        "QHelpLink",
         "QHelpSearchEngine",
         "QHelpSearchQuery",
         "QHelpSearchQueryWidget",
@@ -562,6 +570,7 @@ _common_members = {
         "QRemoteObjectRegistry",
         "QRemoteObjectRegistryHost",
         "QRemoteObjectReplica",
+        "QRemoteObjectSourceLocationInfo",
     ],
     "QtSensors": [
         "QAccelerometer",
@@ -617,6 +626,7 @@ _common_members = {
         "QTiltSensor",
         "qoutputrange",
     ],
+    "QtSerialPort": ["QSerialPort", "QSerialPortInfo"],
     "QtSql": [
         "QSql",
         "QSqlDatabase",
@@ -637,6 +647,7 @@ _common_members = {
     "QtStateMachine": [],
     "QtSvg": ["QSvgGenerator", "QSvgRenderer"],
     "QtTest": ["QTest"],
+    "QtTextToSpeech": ["QTextToSpeech", "QVoice"],
     "QtWebChannel": ["QWebChannel", "QWebChannelAbstractTransport"],
     "QtWebSockets": [
         "QMaskGenerator",
@@ -858,12 +869,14 @@ The "_common_members_sources" list is generated using the
 
 """
 _common_members_sources = [
-    "PyQt5-5.13.2_py-3.7.17",
-    "PyQt5-5.15.11_py-3.9.25",
-    "PyQt6-6.7.1_py-3.11.14",
-    "PySide2-5.13.2_py-3.7.17",
-    "PySide2-5.15.2.1_py-3.9.25",
-    "PySide6-6.5.3_py-3.11.14",
+    "PyQt5-5.15.11_py-3.9.13",
+    "PyQt5-5.15.9_py-3.7.9",
+    "PyQt6-6.7.1_py-3.11.9",
+    "PyQt6-6.8.1_py-3.13.3",
+    "PySide2-5.15.2.1_py-3.7.9",
+    "PySide2-5.15.2.1_py-3.9.13",
+    "PySide6-6.5.3_py-3.11.9",
+    "PySide6-6.8.3_py-3.13.3",
 ]
 
 """ Missing members
@@ -2533,6 +2546,17 @@ def _install():
     if not found_binding:
         # If not binding were found, throw this error
         raise ImportError("No Qt binding were found.")
+
+    # Qt.py only supports Qt 5.15 and newer. Older versions may still import
+    # but will be missing members, so warn instead of failing. The version is
+    # not set if QtSiteConfig removed QtCore.
+    if Qt.__binding__ != "None" and hasattr(Qt, "__qt_version__"):
+        qt_version = tuple(int(x) for x in Qt.__qt_version__.split(".")[:2])
+        if qt_version < (5, 15):
+            _warn(
+                "Qt %s is not supported, Qt.py requires Qt 5.15 or newer. "
+                "Some members may be missing." % Qt.__qt_version__
+            )
 
     # Install individual members
     for name, members in _common_members.items():
