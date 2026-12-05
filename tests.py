@@ -15,9 +15,6 @@ import contextlib
 import json
 from pathlib import Path
 
-# Third-party dependency
-import six  # type: ignore
-
 
 try:
     # Try importing assert_raises from nose.tools
@@ -68,7 +65,7 @@ REPO_ROOT = Path(__file__).parent
 
 @contextlib.contextmanager
 def captured_output():
-    new_out, new_err = six.StringIO(), six.StringIO()
+    new_out, new_err = io.StringIO(), io.StringIO()
     old_out, old_err = sys.stdout, sys.stderr
     try:
         sys.stdout, sys.stderr = new_out, new_err
