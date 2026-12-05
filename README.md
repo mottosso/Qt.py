@@ -543,13 +543,21 @@ Due to the nature of multiple bindings and multiple interpreter support, setting
 **Setup:**
 
 You will need to install python 3.7 or higher. It's recommended that you install
-python 3.7, 3.9, 3.10 and 3.11 so you can test all supported versions of python
-but tox is configured to allow you to skip test for missing python versions. However
-when the tests run on github all versions of python are required to work.
+python 3.7, 3.9, 3.10, 3.11, 3.12, 3.13 and 3.14 so you can test all supported
+versions of python but tox is configured to allow you to skip test for missing
+python versions. However when the tests run on github all versions of python are
+required to work.
 
-Install tox using pip in your preferred version of python. `pip install tox` For
-the rest of this guide it's assumed that you have this version of python added to
-your `PATH` env var and can run the command `tox`.
+Install tox and the [tox-uv](https://github.com/tox-dev/tox-uv) plugin using pip
+in python 3.9 or newer. `pip install tox tox-uv` For the rest of this guide it's
+assumed that you have this version of python added to your `PATH` env var and can
+run the command `tox`.
+
+The tox-uv plugin uses [uv](https://docs.astral.sh/uv/) to create the test
+environments. This is much faster than tox's default virtualenv, and newer
+releases of virtualenv can't create python 3.7 environments. tox.ini requires
+tox-uv, if you don't install it tox will automatically provision a copy of itself
+with tox-uv in `.tox/.tox` each time you run it.
 
 **Running tox**
 
@@ -618,6 +626,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for more of the good stuff.
     - `test-*-*-impl` runs implementation tests defined in test.py.
     - `test-*-*-caveats` tests the code found in [`CAVEATS.md`](CAVEATS.md).
     - `test-*-*-examples` tests the code found in [/examples](examples).
+- `check`, `format` and `mypy` check the code quality using ruff and mypy.
 
 **Upload to PyPI**
 
