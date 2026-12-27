@@ -1550,6 +1550,23 @@ def test_enum_value():
     assert isinstance(QtCompat.enumValue(enum_demi_bold), int)
 
 
+def test_get_font():
+    """Both native result orders become (ok, font), including on cancel."""
+    from unittest.mock import patch, sentinel
+
+    from Qt import QtCompat, QtWidgets
+
+    for ok in (True, False):
+        for result in ((ok, sentinel.font), (sentinel.font, ok)):
+            with patch.object(QtWidgets, "QFontDialog") as dialog:
+                dialog.getFont.return_value = result
+                selected = QtCompat.getFont(sentinel.initial, options=sentinel.options)
+                dialog.getFont.assert_called_once_with(
+                    sentinel.initial, options=sentinel.options
+                )
+                assert selected == (ok, sentinel.font)
+
+
 def test_qfont_from_string():
     import Qt
 
