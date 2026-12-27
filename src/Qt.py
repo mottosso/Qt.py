@@ -1010,6 +1010,14 @@ def _isvalid(object):
         raise AttributeError("'module' has no attribute isValid")
 
 
+def _getFont(*args, **kwargs):
+    """Return (ok, font) in PySide order, including on cancellation."""
+    first, second = Qt.QtWidgets.QFontDialog.getFont(*args, **kwargs)
+    if isinstance(first, bool):
+        return first, second
+    return second, first
+
+
 def _translate(context, sourceText, *args):
     # TODO: Can this be removed by dropping Qt4?
     # In Qt4 bindings, translate can be passed 2 or 3 arguments
@@ -1399,6 +1407,7 @@ _misplaced_members = {
         "QtUiTools.QUiLoader": ["QtCompat.loadUi", _loadUi],
         "QtWidgets.qApp": "QtWidgets.QApplication.instance()",
         "QtWidgets.QApplication.translate": ["QtCompat.translate", _translate],
+        "QtWidgets.QFontDialog.getFont": ["QtCompat.getFont", _getFont],
         "QtWidgets.QStyleOptionViewItem": "QtCompat.QStyleOptionViewItemV4",
         "shiboken6.getCppPointer": ["QtCompat.getCppPointer", _getcpppointer],
         "shiboken6.isValid": ["QtCompat.isValid", _isvalid],
@@ -1441,6 +1450,7 @@ _misplaced_members = {
         "QtSvgWidgets.QSvgWidget": "QtSvg.QSvgWidget",
         "QtWidgets.qApp": "QtWidgets.QApplication.instance()",
         "QtWidgets.QApplication.translate": ["QtCompat.translate", _translate],
+        "QtWidgets.QFontDialog.getFont": ["QtCompat.getFont", _getFont],
         "QtWidgets.QStyleOptionViewItem": "QtCompat.QStyleOptionViewItemV4",
         "sip.isdeleted": ["QtCompat.isValid", _isvalid],
         "sip.unwrapinstance": ["QtCompat.getCppPointer", _getcpppointer],
@@ -1484,6 +1494,7 @@ _misplaced_members = {
         ],
         "QtWidgets.qApp": "QtWidgets.QApplication.instance()",
         "QtWidgets.QApplication.translate": ["QtCompat.translate", _translate],
+        "QtWidgets.QFontDialog.getFont": ["QtCompat.getFont", _getFont],
         "QtWidgets.QShortcut": [True, "QtWidgets.QShortcut", "QtGui.QShortcut"],
         "QtWidgets.QStyleOptionViewItem": "QtCompat.QStyleOptionViewItemV4",
         "QtWidgets.QUndoCommand": [
@@ -1537,6 +1548,7 @@ _misplaced_members = {
         ],
         "QtWidgets.qApp": "QtWidgets.QApplication.instance()",
         "QtWidgets.QApplication.translate": ["QtCompat.translate", _translate],
+        "QtWidgets.QFontDialog.getFont": ["QtCompat.getFont", _getFont],
         "QtWidgets.QShortcut": [True, "QtWidgets.QShortcut", "QtGui.QShortcut"],
         "QtWidgets.QStyleOptionViewItem": "QtCompat.QStyleOptionViewItemV4",
         "QtWidgets.QUndoCommand": [

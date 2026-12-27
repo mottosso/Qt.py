@@ -2,6 +2,7 @@ import typing
 
 from . import QtWidgets
 from . import QtCore
+from . import QtGui
 
 class QHeaderView:
     @typing.overload
@@ -19,6 +20,9 @@ class QHeaderView:
 
 def delete(obj: object) -> None: ...
 def getCppPointer(obj: object) -> typing.Tuple[int, ...]: ...
+def getFont(
+    *args: typing.Any, **kwargs: typing.Any
+) -> typing.Tuple[bool, QtGui.QFont]: ...
 def isValid(obj: object) -> bool: ...
 def loadUi(
     uifile: str, baseinstance: typing.Optional[QtWidgets.QWidget] = ...
