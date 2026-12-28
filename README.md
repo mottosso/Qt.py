@@ -697,6 +697,19 @@ To make a new release onto PyPI, you'll need to have the correct permissions and
 | `QWheelEvent.y()` | `QtCompat.QWheelEvent.position(event).toPoint().y()` | [Event Pos][tt-event-pos]
 | | Submit your known issues here! |
 
+##### Preparing for Qt.py 2.1
+
+Qt.py 2.1 removes `QRegExp` and `QRegExpValidator` as they don't exist in Qt6. Qt.py 2.0.8 supports both the old names and their replacements, so you can update your code before upgrading.
+
+| Removed in 2.1 | Replacement | Notes
+|:---------------|:------------|:-----
+| `QtCore.QRegExp` | Python's `re` module where possible, or `QtCore.QRegularExpression` if you need to pass a regex to Qt | The `QRegularExpression` interface is different, see [Qt's porting guide][qregexp-porting]. With Qt6 bindings `QRegExp` is already `QRegularExpression`.
+| `QtGui.QRegExpValidator` | `QtGui.QRegularExpressionValidator` | Requires a `QRegularExpression`. Not available in PySide2 5.13.
+
+[qregexp-porting]: https://doc.qt.io/qt-6/qregularexpression.html#notes-for-qregexp-users
+
+Qt.py 2.0.8 also adds the `Qt.QtStateMachine` module (`QState`, `QStateMachine`, `QFinalState`, etc.) for all bindings except PyQt6 6.7 and older, which don't include it. In Qt5 these classes are split between `QtCore` and `QtWidgets`, Qt6 moved them all into `QtStateMachine`. If you used `QtCore.QState` or `QtCore.QStateMachine` with Qt.py 1.3, import them from `QtStateMachine` instead.
+
 ##### Removed Members (Qt.py\==2.\*)
 
 With the removal of support PySide and PyQt4 `Qt.QT_SIP_API_HINT` was removed. `Qt.IsPySide` and `Qt.IsPyQt4` remain for compatibility, but will always return `False` now.

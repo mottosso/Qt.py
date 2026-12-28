@@ -1401,7 +1401,12 @@ _misplaced_members = {
         "QtGui.QAction": [True, "QtGui.QAction", "QtWidgets.QAction"],
         "QtGui.QActionGroup": [True, "QtGui.QActionGroup", "QtWidgets.QActionGroup"],
         "QtWidgets.QFileSystemModel": "QtWidgets.QFileSystemModel",
-        "QtGui.QRegularExpressionValidator": "QtGui.QRegExpValidator",
+        # QRegExpValidator is removed in Qt.py 2.1, use QRegularExpressionValidator
+        "QtGui.QRegularExpressionValidator": [
+            True,
+            "QtGui.QRegularExpressionValidator",
+            "QtGui.QRegExpValidator",
+        ],
         "QtGui.QShortcut": [True, "QtGui.QShortcut", "QtWidgets.QShortcut"],
         "QtGui.QUndoCommand": [True, "QtGui.QUndoCommand", "QtWidgets.QUndoCommand"],
         "QtGui.QUndoGroup": [True, "QtGui.QUndoGroup", "QtWidgets.QUndoGroup"],
@@ -1455,7 +1460,12 @@ _misplaced_members = {
         "QtGui.QAction": [True, "QtGui.QAction", "QtWidgets.QAction"],
         "QtGui.QActionGroup": [True, "QtGui.QActionGroup", "QtWidgets.QActionGroup"],
         "QtGui.QFileSystemModel": "QtWidgets.QFileSystemModel",
-        "QtGui.QRegularExpressionValidator": "QtGui.QRegExpValidator",
+        # QRegExpValidator is removed in Qt.py 2.1, use QRegularExpressionValidator
+        "QtGui.QRegularExpressionValidator": [
+            True,
+            "QtGui.QRegularExpressionValidator",
+            "QtGui.QRegExpValidator",
+        ],
         "QtGui.QShortcut": [True, "QtGui.QShortcut", "QtWidgets.QShortcut"],
         "QtGui.QUndoCommand": [True, "QtGui.QUndoCommand", "QtWidgets.QUndoCommand"],
         "QtGui.QUndoGroup": [True, "QtGui.QUndoGroup", "QtWidgets.QUndoGroup"],
@@ -1507,6 +1517,7 @@ _misplaced_members = {
         "QtWidgets.QFileSystemModel": "QtWidgets.QFileSystemModel",
         "QtGui.QOpenGLBuffer": "QtOpenGL.QOpenGLBuffer",
         "QtGui.QRegExpValidator": "QtGui.QRegExpValidator",
+        "QtGui.QRegularExpressionValidator": "QtGui.QRegularExpressionValidator",
         # Older versions of PySide2 still left this in QtGui, this accounts for those too
         "QtGui.QStringListModel": "QtCore.QStringListModel",
         "QtOpenGLFunctions.QOpenGLFunctions_2_0": "QtOpenGL.QOpenGLFunctions_2_0",
@@ -1577,6 +1588,7 @@ _misplaced_members = {
         "QtWidgets.QFileSystemModel": "QtWidgets.QFileSystemModel",
         "QtGui.QOpenGLBuffer": "QtOpenGL.QOpenGLBuffer",
         "QtGui.QRegExpValidator": "QtGui.QRegExpValidator",
+        "QtGui.QRegularExpressionValidator": "QtGui.QRegularExpressionValidator",
         "QtSvg.QGraphicsSvgItem": "QtSvg.QGraphicsSvgItem",
         "QtSvg.QSvgWidget": "QtSvg.QSvgWidget",
         "QtWidgets.QAction": [True, "QtWidgets.QAction", "QtGui.QAction"],
