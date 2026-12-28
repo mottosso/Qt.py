@@ -163,7 +163,7 @@ Qt.py also provides compatibility wrappers for critical functionality that diffe
 | `translate(...)`        					| `function`  | Compatibility wrapper around [QCoreApplication.translate][]
 | `wrapInstance(addr=long, type=QObject)`   | `QObject`   | Wrapper around `shiboken6.wrapInstance` and PyQt equivalent
 | `getCppPointer(object=QObject)`           | `long`      | Wrapper around `shiboken6.getCppPointer` and PyQt equivalent
-| `getFont(...)`                            | `(bool, QFont)` | Return `QFontDialog.getFont` results in PySide order
+| `getFont(...)`                            | `(bool, QFont)` | Return `QFontDialog.getFont` results in PySide order, see [QFontDialog.getFont](CAVEATS.md#qtwidgetsqfontdialoggetfont)
 | `isValid(object=QObject)`                 | `bool`      | Wrapper around `shiboken6.isValid` and PyQt equivalent
 | `dataChanged(topLeft=QModelIndex, bottomRight=QModelIndex, roles=[])` | `None` | Wrapper around `QtCore.QAbstractItemModel.dataChanged.emit`
 
@@ -174,16 +174,6 @@ Qt.py also provides compatibility wrappers for critical functionality that diffe
 ```python
 >>> from Qt import QtCompat
 >>> QtCompat.loadUi
-```
-
-PyQt returns `(font, ok)` from its font picker. Use `QtCompat.getFont` for PySide's `(ok, font)` order on all four bindings. This example updates an editor only when the user accepts the dialog.
-
-```python
-from Qt import QtCompat
-
-ok, font = QtCompat.getFont(editor.font(), editor, "Select font")
-if ok:
-    editor.setFont(font)
 ```
 
 #### Class specific compatibility objects
