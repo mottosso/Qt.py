@@ -12,6 +12,7 @@ There are cases where Qt.py is not handling incompatibility issues.
 - [QtCompat.wrapInstance](#qtcompatwrapinstance)
 - [QtGui.QPixmap.grabWidget](#qtguiqpixmapgrabwidget)
 - [QtCore.qInstallMessageHandler](#qtcoreqinstallmessagehandler)
+- [QtWidgets.QFontDialog.getFont](#qtwidgetsqfontdialoggetfont)
 - [Fully Qualified Enums](#fully-qualified-enums)
 
 <br>
@@ -387,6 +388,76 @@ Use compatibility wrapper.
 >>> app = QtWidgets.QApplication(sys.argv)
 >>> button = QtWidgets.QPushButton("Hello world")
 >>> pixmap = QtCompat.QWidget.grab(button)
+```
+
+#### QtWidgets.QFontDialog.getFont
+
+PySide2/6 returns `(ok, font)` while PyQt5/6 returns `(font, ok)`.
+
+**Note**: The `options` argument and the `QTimer` are only used so these examples can be tested without user interaction, you don't need them to use `getFont`. `DontUseNativeDialog` forces Qt to use its own dialog instead of the one provided by the operating system (e.g. on macOS). A native dialog is not a `QWidget`, so `activeModalWidget` can't be used to close it.
+
+```python
+# PySide2
+>>> from Qt import QtCore, QtGui, QtWidgets
+>>> app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+>>> options = QtWidgets.QFontDialog.FontDialogOption.DontUseNativeDialog
+>>> # Cancel the dialog as soon as it opens
+>>> QtCore.QTimer.singleShot(0, lambda: app.activeModalWidget().reject())
+>>> result = QtWidgets.QFontDialog.getFont(QtGui.QFont(), None, "Select Font", options)
+>>> [type(value).__name__ for value in result]
+['bool', 'QFont']
+```
+
+```python
+# PySide6
+>>> from Qt import QtCore, QtGui, QtWidgets
+>>> app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+>>> options = QtWidgets.QFontDialog.FontDialogOption.DontUseNativeDialog
+>>> # Cancel the dialog as soon as it opens
+>>> QtCore.QTimer.singleShot(0, lambda: app.activeModalWidget().reject())
+>>> result = QtWidgets.QFontDialog.getFont(QtGui.QFont(), None, "Select Font", options)
+>>> [type(value).__name__ for value in result]
+['bool', 'QFont']
+```
+
+```python
+# PyQt5
+>>> from Qt import QtCore, QtGui, QtWidgets
+>>> app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+>>> options = QtWidgets.QFontDialog.FontDialogOption.DontUseNativeDialog
+>>> # Cancel the dialog as soon as it opens
+>>> QtCore.QTimer.singleShot(0, lambda: app.activeModalWidget().reject())
+>>> result = QtWidgets.QFontDialog.getFont(QtGui.QFont(), None, "Select Font", options)
+>>> [type(value).__name__ for value in result]
+['QFont', 'bool']
+```
+
+```python
+# PyQt6
+>>> from Qt import QtCore, QtGui, QtWidgets
+>>> app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+>>> options = QtWidgets.QFontDialog.FontDialogOption.DontUseNativeDialog
+>>> # Cancel the dialog as soon as it opens
+>>> QtCore.QTimer.singleShot(0, lambda: app.activeModalWidget().reject())
+>>> result = QtWidgets.QFontDialog.getFont(QtGui.QFont(), None, "Select Font", options)
+>>> [type(value).__name__ for value in result]
+['QFont', 'bool']
+```
+
+##### Workaround
+
+Use the compatibility wrapper, it returns `(ok, font)` for all bindings. It accepts the same arguments as `QFontDialog.getFont`.
+
+```python
+# PyQt5
+>>> from Qt import QtCompat, QtCore, QtGui, QtWidgets
+>>> app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+>>> options = QtWidgets.QFontDialog.FontDialogOption.DontUseNativeDialog
+>>> # Cancel the dialog as soon as it opens
+>>> QtCore.QTimer.singleShot(0, lambda: app.activeModalWidget().reject())
+>>> result = QtCompat.getFont(QtGui.QFont(), None, "Select Font", options)
+>>> [type(value).__name__ for value in result]
+['bool', 'QFont']
 ```
 
 #### Fully Qualified Enums

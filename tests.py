@@ -427,6 +427,44 @@ def subprocess_check_output(cmd, **kwargs):
 
 
 @contextlib.contextmanager
+def auto_close_dialog(method="accept"):
+    """A context that closes any QDialog opened inside it without showing it.
+
+    This allows testing of blocking calls like `QFontDialog.getFont`. A
+    QApplication must exist before entering this context.
+
+    Native dialogs are not QWidgets so this can't close them and the call would
+    block forever. Pass the `DontUseNativeDialog` option when opening dialogs
+    that support it.
+
+    Args:
+        method (str): The name of the QDialog method used to close the dialog,
+            normally "accept" or "reject".
+    """
+    from Qt import QtCore, QtWidgets
+
+    polish = get_enum(QtCore.QEvent, "Type", "Polish")
+    dont_show = get_enum(QtCore.Qt, "WidgetAttribute", "WA_DontShowOnScreen")
+
+    class DialogCloser(QtCore.QObject):
+        def eventFilter(self, obj, event):
+            # Polish is sent just before the dialog is shown
+            if event.type() == polish and isinstance(obj, QtWidgets.QDialog):
+                obj.setAttribute(dont_show)
+                # Close the dialog once its event loop is running
+                QtCore.QTimer.singleShot(0, getattr(obj, method))
+            return False
+
+    app = QtWidgets.QApplication.instance()
+    closer = DialogCloser()
+    app.installEventFilter(closer)
+    try:
+        yield
+    finally:
+        app.removeEventFilter(closer)
+
+
+@contextlib.contextmanager
 def ignoreQtMessageHandler(msgs):
     """A context that ignores specific qMessages for all bindings
 
@@ -1551,20 +1589,22 @@ def test_enum_value():
 
 
 def test_get_font():
-    """Both native result orders become (ok, font), including on cancel."""
-    from unittest.mock import patch, sentinel
+    """QtCompat.getFont returns (ok, font) when accepted and when cancelled"""
+    from Qt import QtCompat, QtGui, QtWidgets
 
-    from Qt import QtCompat, QtWidgets
+    if not QtWidgets.QApplication.instance():
+        app = QtWidgets.QApplication(sys.argv)
+    else:
+        app = QtWidgets.QApplication.instance()  # noqa: F841
 
-    for ok in (True, False):
-        for result in ((ok, sentinel.font), (sentinel.font, ok)):
-            with patch.object(QtWidgets, "QFontDialog") as dialog:
-                dialog.getFont.return_value = result
-                selected = QtCompat.getFont(sentinel.initial, options=sentinel.options)
-                dialog.getFont.assert_called_once_with(
-                    sentinel.initial, options=sentinel.options
-                )
-                assert selected == (ok, sentinel.font)
+    # auto_close_dialog can't close native dialogs
+    options = get_enum(QtWidgets.QFontDialog, "FontDialogOption", "DontUseNativeDialog")
+
+    for method, expected in (("accept", True), ("reject", False)):
+        with auto_close_dialog(method):
+            ok, font = QtCompat.getFont(QtGui.QFont(), None, "Select Font", options)
+        assert ok is expected
+        assert isinstance(font, QtGui.QFont)
 
 
 def test_qfont_from_string():
