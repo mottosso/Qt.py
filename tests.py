@@ -1494,6 +1494,9 @@ def test_misplaced():
     # This effectively does this comparison
     #   `assert Qt.QtGui.QAction == Qt.QtWidgets.QAction`
     for src, dests in multi_dests.items():
+        if src == "QtGui.QRegularExpressionValidator" and (Qt.IsPySide2 or Qt.IsPyQt5):
+            # In Qt5 QRegExpValidator is its own class, not an alias
+            continue
         src_obj = from_dot_str(src)
         for dest in dests:
             dest_obj = from_dot_str(dest)
@@ -1528,6 +1531,22 @@ def test__extras__():
     assert Qt.QtStateMachine.QSignalTransition
     assert Qt.QtStateMachine.QState
     assert Qt.QtStateMachine.QStateMachine
+
+
+def test_regular_expression():
+    """The Qt6 replacements for QRegExp and QRegExpValidator are available"""
+    import Qt
+
+    regex = Qt.QtCore.QRegularExpression(r"^\d+$")
+    assert regex.match("123").hasMatch()
+    assert not regex.match("abc").hasMatch()
+
+    # PySide2 5.13 doesn't include QRegularExpressionValidator
+    ver = [int(x) for x in Qt.__binding_version__.split(".")]
+    if binding("PySide2") and ver[:2] <= [5, 13]:
+        return
+    validator = Qt.QtGui.QRegularExpressionValidator(regex)
+    assert validator.regularExpression() == regex
 
 
 def test__extras__none():
