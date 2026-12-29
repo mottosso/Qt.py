@@ -496,6 +496,10 @@ $ python3 .../Qt_convert_enum.py /path/to/code/directory/to/update
 This will search every .py file in the directory recursively and list any short
 enums that need replaced in each file.
 
+Some of the enums in PySide2 were removed in Qt6. If you also install PySide6, the
+script checks that each replacement exists in PySide6. The ones that don't are
+listed as `No PySide6 replacement`, and that code is not changed.
+
 To actually update the code add `--write` flag. This updates existing files and
 does not make backups of the existing files, so make sure to do that first.
 

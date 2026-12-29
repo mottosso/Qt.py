@@ -10,6 +10,9 @@ Show how many times a given short enum will be replaced for each file:
 Add the `--write` argument to actually modify the files. This does not make
 backups of the files changed.
 
+If PySide6 is also importable, any replacement that doesn't exist in PySide6 is
+reported instead of being converted.
+
 Note: This file can be omitted when vendoring Qt.py.
 """
 
@@ -18,9 +21,41 @@ import enum
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Optional
+
+# Enum names that were removed in Qt6, and the name with the same value in Qt5
+# that is still available in Qt6: `{enum class}.{old name}` to `{new name}`.
+RENAMED_ENUMS = {
+    "ApplicationAttribute.AA_MacPluginApplication": "AA_PluginApplication",
+    "Attribute.HTTP2AllowedAttribute": "Http2AllowedAttribute",
+    "Attribute.HTTP2WasUsedAttribute": "Http2WasUsedAttribute",
+    "ColorRole.Background": "Window",
+    "ColorRole.Foreground": "WindowText",
+    "Country.Tokelau": "TokelauCountry",
+    "Country.Tuvalu": "TuvaluCountry",
+    "InputMethodQuery.ImMicroFocus": "ImCursorRectangle",
+    "ItemDataRole.BackgroundColorRole": "BackgroundRole",
+    "ItemDataRole.TextColorRole": "ForegroundRole",
+    "ItemFlag.ItemIsTristate": "ItemIsAutoTristate",
+    "Language.Moldavian": "Romanian",
+    "Language.Norwegian": "NorwegianBokmal",
+    "Language.SerboCroatian": "Serbian",
+    "Language.Tagalog": "Filipino",
+    "Language.Twi": "Akan",
+    "MouseButton.MidButton": "MiddleButton",
+    "PixelMetric.PM_MDIFrameWidth": "PM_MdiSubWindowFrameWidth",
+    "PixelMetric.PM_MDIMinimizedWidth": "PM_MdiSubWindowMinimizedWidth",
+    "PrimitiveElement.PE_FrameStatusBar": "PE_FrameStatusBarItem",
+    "PrimitiveElement.PE_IndicatorViewItemCheck": "PE_IndicatorItemViewItemCheck",
+    "StandardLocation.DataLocation": "AppLocalDataLocation",
+    "StyleHint.SH_ScrollBar_StopMouseOverSlider": "SH_Slider_StopMouseOverSlider",
+    "SubElement.SE_ViewItemCheckIndicator": "SE_ItemViewItemCheckIndicator",
+    "WidgetAttribute.WA_ForceAcceptDrops": "WA_DropSiteRegistered",
+    "WidgetAttribute.WA_NoBackground": "WA_OpaquePaintEvent",
+}
 
 
 def qt_for_binding(binding):
@@ -54,6 +89,8 @@ class QtEnumConverter:
         # The mapping of short to fully qualified enum names. Used to
         # update python scripts.
         self.enum_map: dict[str, str] = {}
+        # Short enum names whose fully qualified name doesn't exist in PySide6.
+        self.no_replacement: dict[str, str] = {}
         self.partial_enum: Optional[re.Pattern] = None
         # Module level view of all the enums also used to check for naming
         # conflicts where the short name maps to multiple long names.
@@ -79,6 +116,10 @@ class QtEnumConverter:
             if isinstance(obj, enum_classes):
                 short_name = f"{cls.__name__}.{name}"
                 enum_name = str(obj).split(".", 3)[-1]
+                new_name = RENAMED_ENUMS.get(enum_name)
+                # Older versions of Qt5 may not have the new name
+                if new_name and hasattr(cls, new_name):
+                    enum_name = f"{enum_name.split('.')[0]}.{new_name}"
                 full_name = f"{cls.__name__}.{enum_name}"
                 self.enum_map[short_name] = full_name
                 self.enum_module.setdefault(module_name, {}).setdefault(
@@ -101,6 +142,32 @@ class QtEnumConverter:
                 continue
             module = getattr(self.Qt, module_name)
             self.enums_for_module(module)
+        self.remove_missing_in_pyside6()
+
+    def remove_missing_in_pyside6(self):
+        """Move enums that don't exist in PySide6 to `self.no_replacement`."""
+        # PySide2 is already loaded in this process, so use a new one for PySide6
+        proc = subprocess.run(
+            [sys.executable, os.path.abspath(__file__), "--missing"],
+            input=json.dumps(sorted(set(self.enum_map.values()))),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            universal_newlines=True,
+        )
+        if proc.returncode:
+            print(
+                "PySide6 not loaded: Unable to check that replacements exist in it",
+                file=sys.stderr,
+            )
+            return
+
+        missing = set(json.loads(proc.stdout))
+        for short_name, full_name in list(self.enum_map.items()):
+            if full_name in missing:
+                self.no_replacement[short_name] = self.enum_map.pop(short_name)
+        for enums in self.enum_module.values():
+            for short_name in self.no_replacement:
+                enums.pop(short_name, None)
 
     def convert_enums_in_file(self, filepath: Path, root: Path, dry_run: bool) -> int:
         """Convert the enums in the given file.
@@ -145,6 +212,14 @@ class QtEnumConverter:
             # Record the number of enums updated in this file
             changes += n
 
+        for k in self.no_replacement:
+            if k not in content:
+                continue
+            n = len(re.findall(rf"\b{k}\b", content))
+            if n:
+                relative_path = filepath.relative_to(root)
+                print(f"'{relative_path}': No PySide6 replacement for '{k}' ({n})")
+
         if dry_run:
             return changes
 
@@ -162,7 +237,7 @@ class QtEnumConverter:
             self.enums_for_qt_py()
 
         if not self.partial_enum:
-            enums = {v.split(".")[-1] for v in self.enum_map.values()}
+            enums = {k.split(".")[-1] for k in (*self.enum_map, *self.no_replacement)}
             self.partial_enum = re.compile(rf"\.({'|'.join(enums)})(?!\w)")
 
         # Read the content
@@ -174,7 +249,7 @@ class QtEnumConverter:
         for ln, line in enumerate(content):
             clean_line = line.rstrip()
             matches = set()
-            for v in self.enum_map.values():
+            for v in (*self.enum_map.values(), *self.no_replacement.values()):
                 clean_line = clean_line.replace(v, "")
 
             for match in self.partial_enum.findall(clean_line):
@@ -269,6 +344,25 @@ class DuplicateEnums:
         return ret
 
 
+def missing_in_pyside6(full_names):
+    """The names from `full_names`(`{class}.{enum}.{name}`) not in PySide6."""
+    Qt = qt_for_binding("PySide6")
+    modules = [getattr(Qt, name, None) for name in Qt._common_members]
+
+    def exists(full_name):
+        cls_name, _, enum_name = full_name.partition(".")
+        for module in modules:
+            # Resolve the name as some enums are not included in `dir(cls)`
+            obj = getattr(module, cls_name, None)
+            for name in enum_name.split("."):
+                obj = getattr(obj, name, None)
+            if obj is not None:
+                return True
+        return False
+
+    return [name for name in full_names if not exists(name)]
+
+
 def parse_args():
     parser = argparse.ArgumentParser(
         "Convert Qt5 enums to fully qualified enums for Qt6 compliance."
@@ -322,6 +416,8 @@ def parse_args():
         "changing. Can be used with --write. Use this to check for enum use "
         "regression.",
     )
+    # Used internally to check a json list of names from stdin using PySide6
+    parser.add_argument("--missing", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "target", type=Path, nargs="?", help="Directory to process recursively"
     )
@@ -353,6 +449,10 @@ if __name__ == "__main__":
         dups = checker.enums_for_qt_py()
         add_binding_info(dups, checker.Qt)
         print(json.dumps(dups, indent=4, sort_keys=True))
+        sys.exit()
+
+    if args.missing:
+        print(json.dumps(missing_in_pyside6(json.load(sys.stdin))))
         sys.exit()
 
     mapper = QtEnumConverter(verbosity=args.verbosity, ignored=args.ignored)

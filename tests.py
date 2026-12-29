@@ -1921,6 +1921,59 @@ if binding("PySide2"):
             "QStyle.ComplexControl.CC_ComboBox"
         ]
 
+    def test_convert_enum_renamed():
+        """Names removed in Qt6 are converted to the name that is still in Qt6"""
+        code_path = REPO_ROOT / "src" / "Qt_convert_enum.py"
+        code_dir = self.tempdir / "enum_renamed"
+        code_dir.mkdir()
+        example_file = code_dir / "example.py"
+        with example_file.open("w") as fle:
+            fle.write("Qt.MidButton\nQPalette.Background\nQt.LeftButton\n")
+
+        cmd = [sys.executable, code_path, code_dir, "--write"]
+        output = subprocess_check_output(cmd, cwd=self.tempdir, universal_newlines=True)
+        assert "3 enums changed." in output
+        with example_file.open() as fle:
+            assert fle.read() == (
+                "Qt.MouseButton.MiddleButton\n"
+                "QPalette.ColorRole.Window\n"
+                "Qt.MouseButton.LeftButton\n"
+            )
+
+    def test_convert_enum_missing_in_pyside6():
+        """Names without a replacement in PySide6 are reported, not converted"""
+        sys.path.insert(0, str(REPO_ROOT / "src"))
+        try:
+            import Qt_convert_enum  # type: ignore
+        finally:
+            sys.path.pop(0)
+
+        code_dir = self.tempdir / "enum_missing"
+        code_dir.mkdir()
+        example_file = code_dir / "example.py"
+        code = "QPrinter.A4\nQt.LeftButton\n"
+        with example_file.open("w") as fle:
+            fle.write(code)
+
+        # PySide6 may not be installed with PySide2, so fake its output
+        class Process:
+            returncode = 0
+            stdout = json.dumps(["QPrinter.PageSize.A4"])
+
+        converter = Qt_convert_enum.QtEnumConverter()
+        run = Qt_convert_enum.subprocess.run
+        Qt_convert_enum.subprocess.run = lambda *args, **kwargs: Process
+        try:
+            with captured_output() as (stdout, _):
+                changes = converter.convert_all(code_dir, dry_run=False)
+        finally:
+            Qt_convert_enum.subprocess.run = run
+
+        assert changes == 1
+        assert "No PySide6 replacement for 'QPrinter.A4' (1)" in stdout.getvalue()
+        with example_file.open() as fle:
+            assert fle.read() == "QPrinter.A4\nQt.MouseButton.LeftButton\n"
+
 
 if binding("PySide6") and sys.version_info >= (3, 7):
     # Qt_convert_enum.py only runs in python 3.7 or higher
