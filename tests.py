@@ -792,6 +792,28 @@ def test_load_ui_existingLayoutOnWidget():
     app.exit()
 
 
+def test_missing_binding_error():
+    """The ImportError identifies the attempted bindings in order and the interpreter."""
+    env = os.environ.copy()
+    env.pop("QT_PREFERRED_BINDING_JSON", None)
+    env["QT_PREFERRED_BINDING"] = os.pathsep.join(["PyQt5", "PySide6"])
+
+    # Import Qt.py from src without the bindings installed for the test suite.
+    result = subprocess_run(
+        [sys.executable, "-E", "-S", "-c", "import Qt"],
+        cwd=REPO_ROOT / "src",
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode != 0
+    error = result.stderr.splitlines()[-1]
+    assert "ImportError" in error
+    assert "PyQt5, PySide6" in error
+    assert sys.executable in error
+
+
 def test_preferred_none():
     """Preferring None shouldn't import anything"""
 

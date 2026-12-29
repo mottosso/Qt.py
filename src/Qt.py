@@ -2531,8 +2531,12 @@ def _install():
             _log("ImportError: Preferred binding '%s' not found." % name)
 
     if not found_binding:
-        # If not binding were found, throw this error
-        raise ImportError("No Qt binding were found.")
+        raise ImportError(
+            "No Qt binding could be loaded. Qt.py tried %s (in order). "
+            "Check that your binding can be imported by %s. "
+            "Set QT_VERBOSE=1 for details."
+            % (", ".join(order), sys.executable or "the current Python interpreter")
+        )
 
     # Install individual members
     for name, members in _common_members.items():
