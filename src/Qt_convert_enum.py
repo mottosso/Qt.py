@@ -224,6 +224,9 @@ class QtEnumConverter:
         # Using os.walk instead of pathlib's walk to support older python's
         for _root, _, files in os.walk(directory):
             root = Path(_root)
+            if "pyvenv.cfg" in files:
+                # A virtual environment, don't modify installed packages
+                ignored.append(root)
             if any(root.is_relative_to(ignore) for ignore in ignored):
                 if self.verbosity >= 1:
                     print(f"Ignoring: {root}", file=sys.stderr)
@@ -300,7 +303,8 @@ def parse_args():
     parser.add_argument(
         "--ignored",
         default=QtEnumConverter.DEFAULT_IGNORED,
-        help="A comma separated list of relative file paths to ignore. "
+        help="A comma separated list of relative file paths to ignore. Virtual "
+        "environments containing a pyvenv.cfg file are always ignored. "
         f"Defaults to: {QtEnumConverter.DEFAULT_IGNORED}",
     )
     parser.add_argument(

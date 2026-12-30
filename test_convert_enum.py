@@ -213,6 +213,20 @@ def test_convert_similar_names():
     assert code == "QFrame_Box = QFrame.Shape.Box\n"
 
 
+def test_virtual_environment():
+    """Packages installed in a virtual environment are not modified."""
+    code_dir = TEMPDIR / "virtual_environment"
+    code = "QFrame.Box\n"
+    installed = "tools/env/Lib/site-packages/example.py"
+    write_code(
+        code_dir, {"example.py": code, "tools/env/pyvenv.cfg": "", installed: code}
+    )
+    proc = convert(code_dir, "--write")
+    assert "1 enums changed." in proc.stdout, proc.stderr
+    assert (code_dir / "example.py").read_text() == "QFrame.Shape.Box\n"
+    assert (code_dir / installed).read_text() == code
+
+
 def test_target():
     """The target can be a file, it's an error if it doesn't exist."""
     code_dir = TEMPDIR / "target"
