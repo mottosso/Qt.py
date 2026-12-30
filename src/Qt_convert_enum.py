@@ -9,7 +9,8 @@ Show how many times a given short enum will be replaced for each file:
     python3 enum_converter.py /path/to/source/code
 
 Add the `--write` argument to actually modify the files. This does not make
-backups of the files changed.
+backups of the files changed. Add `--check` to make the return code 1 if any enums
+were/require changing.
 
 Note: This file can be omitted when vendoring Qt.py.
 """
@@ -329,9 +330,8 @@ def parse_args():
     actions.add_argument(
         "--check",
         action="store_true",
-        help="The Return Code becomes the number of enums that were/require "
-        "changing. Can be used with --write. Use this to check for enum use "
-        "regression.",
+        help="Return 1 if any enums were/require changing. Can be used with "
+        "--write. Use this to check for enum use regression.",
     )
     actions.add_argument(
         "--partial",
@@ -432,6 +432,5 @@ if __name__ == "__main__":
             print(f"{changes} enums changed.")
         else:
             print(f"{changes} enums require changes.")
-        # Set the return code to the number of enums being changed if enabled
-        if args.check:
-            sys.exit(changes)
+        if args.check and changes:
+            sys.exit(1)

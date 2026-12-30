@@ -135,17 +135,17 @@ def test_convert_files():
     example_file = code_dir / "api" / "example.py"
     write_code(code_dir, {"__init__.py": enum_file_1, "api/example.py": enum_file_2})
 
-    # Test the dry run mode text output. "--check" uses the return code for
-    # the number of enums being changed.
+    # Test the dry run mode text output. "--check" returns 1 if any
+    # enums require changes.
     proc = convert(code_dir, "--check")
-    assert proc.returncode == 6, proc.stderr
+    assert proc.returncode == 1, proc.stderr
     assert enum_check in proc.stdout
     # The number of changes are added to the end of the output
     assert "6 enums require changes." in proc.stdout
 
     # Test actually updating the files. "--check" is respected in --write mode
     proc = convert(code_dir, "--write", "--check")
-    assert proc.returncode == 6, proc.stderr
+    assert proc.returncode == 1, proc.stderr
     assert enum_check in proc.stdout
     assert "6 enums changed." in proc.stdout
 
