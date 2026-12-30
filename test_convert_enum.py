@@ -37,7 +37,7 @@ def tearDownModule():
     shutil.rmtree(TEMPDIR)
 
 
-def convert(*args, env=None):
+def convert(*args, cwd=None, env=None):
     """Run Qt_convert_enum.py without any Qt binding or Qt.py."""
     cmd = [sys.executable, "-c", BLOCKED, str(CODE_PATH)]
     cmd.extend(str(arg) for arg in args)
@@ -46,6 +46,7 @@ def convert(*args, env=None):
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         universal_newlines=True,
+        cwd=cwd,
         env={**os.environ, **(env or {})},
     )
 
@@ -870,6 +871,81 @@ def test_convert_custom_enums():
     proc = convert("--show", "map", "--enums", enums_path)
     data = json.loads(proc.stdout)
     assert data["QsciScintilla.EolUnix"] == "QsciScintilla.EolMode.EolUnix"
+
+
+def test_generate_module():
+    """Generate the `--enums` json for modules not in Qt.py using `--generate-module`.
+
+    The fake modules use python enums laid out like PyQt's. In qt5 the enum
+    values are also accessible from the class. In qt6 they aren't and the
+    `Old` alias was removed, `Removed` and `Mode` don't have an equivalent. The
+    values were renumbered, so `EolMac` has the value `Old` used to have.
+    """
+    module_dir = TEMPDIR / "generate_module"
+    write_code(
+        module_dir,
+        {
+            "fake_qt5.py": """\
+                import enum
+
+
+                class Editor:
+                    class EolMode(enum.IntEnum):
+                        EolUnix = 2
+                        Old = 2
+                        EolMac = 3
+                        Removed = 4
+
+                    class Mode(enum.IntEnum):
+                        Insert = 0
+
+                    EolUnix = EolMode.EolUnix
+                    Old = EolMode.Old
+                    Removed = EolMode.Removed
+                    Insert = Mode.Insert
+                    EolMac = EolMode.EolMac
+                    # Not an EolMode member, like QSysInfo.WindowsVersion
+                    Current = EolMode.EolMac
+                    # Plain ints like QScintilla's lexer styles aren't enums
+                    Comment = 1
+
+
+                # Classes from Qt6 bindings don't have the short form
+                class Connection:
+                    class State(enum.Enum):
+                        Invalid = 0
+                        Ready = 1
+
+                    class Mode(enum.Enum):
+                        Invalid = 0
+                        Direct = 1
+                """,
+            "fake_qt6.py": """\
+                import enum
+
+
+                class Editor:
+                    class EolMode(enum.IntEnum):
+                        EolMac = 2
+                        EolUnix = 5
+                """,
+        },
+    )
+    enums_path = module_dir / "enums.json"
+    args = ["--generate", enums_path, "--generate-module", "fake_qt5"]
+    proc = convert(*args, "--generate-qt6-module", "fake_qt6", cwd=module_dir)
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(enums_path.read_text()) == {
+        "BINDING_INFO": "fake_qt5, fake_qt6",
+        "fake_qt5": {
+            # `Connection.Invalid` is in both enums so it's skipped
+            "Connection": {"Mode": ["Direct"], "State": ["Ready"]},
+            "Editor": {
+                "EolMode": ["EolMac", "EolUnix", "Old=EolUnix", "Removed="],
+                "Mode": ["Insert="],
+            },
+        },
+    }
 
 
 def test_convert_infer():

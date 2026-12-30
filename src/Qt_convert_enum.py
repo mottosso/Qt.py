@@ -42,6 +42,12 @@ QScintilla's `QsciScintilla.EolUnix`. The json uses the ENUM_DATA format:
     {"PyQt5.Qsci": {"QsciScintilla": {"EolMode": ["EolMac", "EolUnix"]}}}
 Use the module's import path, `--infer` uses it to add any imports needed. If the
 module is already imported that is used instead, even from another binding.
+Generate it with the module and optionally its Qt6 version installed:
+    python3 Qt_convert_enum.py --generate qsci.json \
+        --generate-module PyQt5.Qsci --generate-qt6-module PyQt6.Qsci
+Modules only built for Qt6 don't have short enums, their Qt5 short names are
+generated from each enum's members. Names in more than one enum of the same
+class are skipped as it's unknown which enum Qt5 used.
 
 How the enum mapping is generated
 ---------------------------------
@@ -316,17 +322,31 @@ class QtEnumConverter:
         # The number of enums converted to names in PYQT6_MISSING
         self.pyqt6_warnings = 0
 
-    def enums_for_class(self, cls):
-        """Include enums for a specific class."""
+    def enums_for_class(self, cls, module_name=None, qt6_module=None):
+        """Include enums for a specific class.
+
+        module_name defaults to the Qt module of cls, qt6_module defaults to
+        that module in QT6_BINDING.
+        """
         # "PySide2.QtWidgets" -> "QtWidgets"
-        module_name = cls.__module__.split(".")[-1]
-        qt6_module = getattr(self.qt6, module_name, None)
+        module_name = module_name or cls.__module__.split(".")[-1]
+        if qt6_module is None:
+            qt6_module = getattr(self.qt6, module_name, None)
         qt6_cls = getattr(qt6_module, cls.__name__, None)
-        if qt6_cls is None:
+        if qt6_cls is None and self.qt6 is not None:
             qt6_cls = self.moved_class(cls.__name__)
 
+        # The enums each python enum member name is in, see below
+        qt6_members: dict[str, list[str]] = {}
         for name in dir(cls):
-            obj = getattr(cls, name)
+            # sip raises AttributeError for instance attributes
+            obj = getattr(cls, name, None)
+            if isinstance(obj, enum.EnumMeta) and obj.__name__ == name:
+                # Qt6 bindings use python enums that don't have the short form
+                # `Cls.Value` Qt5 had, generate it from the enum's members.
+                for value_name in obj.__members__:
+                    qt6_members.setdefault(value_name, []).append(name)
+                continue
             # The type of an enum value is its enum, accessible from cls. For
             # `QTreeWidget.Box` it's `QFrame.Shape` -> "Shape".
             enum_type = type(obj)
@@ -339,6 +359,12 @@ class QtEnumConverter:
                 continue
             qt6_name = self.qt6_name(qt6_cls, cls, enum_name, name, obj)
             self.add_enum(module_name, cls.__name__, enum_name, name, qt6_name)
+
+        for name, enum_names in qt6_members.items():
+            # Skip short forms that exist, they were added above, and names in
+            # multiple enums of cls as it's unknown which one Qt5 used.
+            if len(enum_names) == 1 and not hasattr(cls, name):
+                self.add_enum(module_name, cls.__name__, enum_names[0], name)
 
     def moved_class(self, cls_name):
         """Returns a class QT6_BINDING moved to another module or None.
@@ -384,7 +410,7 @@ class QtEnumConverter:
         Returns an empty string if it wasn't moved or name no longer exists.
         """
         moved = MOVED_ENUMS.get(f"{cls.__name__}.{enum_name}")
-        if moved is None:
+        if moved is None or self.qt6 is None:
             return ""
         module_name, new_enum, _ = moved
         obj = importlib.import_module(f"{self.QT6_BINDING}.{module_name}")
@@ -427,12 +453,31 @@ class QtEnumConverter:
         self.enum_module_names[short_name] = module_name
         self.enum_names.add(name)
 
-    def enums_for_module(self, module):
+    def enums_for_module(self, module, module_name=None, qt6_module=None):
         """Include enums for all classes in this module."""
         for cls_name in dir(module):
             cls = getattr(module, cls_name)
             if isinstance(cls, type):
-                self.enums_for_class(cls)
+                self.enums_for_class(cls, module_name, qt6_module)
+
+    def enums_for_module_path(self, module_path, qt6_module_path=None):
+        """Include enums for a module not in Qt.py like "PyQt5.Qsci".
+
+        Optionally its Qt6 version like "PyQt6.Qsci" is used to find the Qt6
+        names of aliases. The enums are stored under module_path so `--infer`
+        can import from it.
+        """
+        try:
+            # Compiled Qt modules may need the Qt binding's libraries loaded first
+            importlib.import_module("Qt.QtCore")
+        except ImportError:
+            pass
+        module = importlib.import_module(module_path)
+        qt6_module = None
+        if qt6_module_path:
+            qt6_module = importlib.import_module(qt6_module_path)
+        self.enums_for_module(module, module_path, qt6_module)
+        self.binding_info = ", ".join(filter(None, [module_path, qt6_module_path]))
 
     def enums_for_qt_py(self):
         """Include enums for common members of Qt.py.
@@ -1211,8 +1256,8 @@ def parse_args():
         type=Path,
         action="append",
         metavar="PATH",
-        help="Also convert the enums in this json file, in the same format as "
-        "--generate. Use this for modules not in Qt.py. Can be used more than once.",
+        help="Also convert the enums in this json file saved by --generate. Use "
+        "this for modules not in Qt.py. Can be used more than once.",
     )
 
     mapping = parser.add_argument_group(
@@ -1233,7 +1278,20 @@ def parse_args():
         type=Path,
         metavar="PATH",
         help="Generate the enum mapping and save it as json to PATH. Requires "
-        f"{QtEnumConverter.QT5_BINDING} and {QtEnumConverter.QT6_BINDING} installed.",
+        f"{QtEnumConverter.QT5_BINDING} and {QtEnumConverter.QT6_BINDING} installed, "
+        "unless using --generate-module.",
+    )
+    mapping.add_argument(
+        "--generate-module",
+        metavar="IMPORT_PATH",
+        help="Use with --generate to save the enums of this module instead of "
+        "Qt.py's, like PyQt5.Qsci. Use the saved json with --enums.",
+    )
+    mapping.add_argument(
+        "--generate-qt6-module",
+        metavar="IMPORT_PATH",
+        help="The Qt6 version of --generate-module like PyQt6.Qsci. Optional, used to "
+        "convert aliases Qt6 removed to their Qt6 name.",
     )
     mapping.add_argument(
         "--bake",
@@ -2169,7 +2227,10 @@ if __name__ == "__main__":
         code_only=args.code_only,
     )
     if args.generate:
-        mapper.enums_for_qt_py()
+        if args.generate_module:
+            mapper.enums_for_module_path(args.generate_module, args.generate_qt6_module)
+        else:
+            mapper.enums_for_qt_py()
         args.generate.parent.mkdir(parents=True, exist_ok=True)
         with args.generate.open("w", encoding="utf-8", newline="\n") as f:
             json.dump(mapper.enum_data(), f, indent=1, sort_keys=True)

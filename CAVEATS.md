@@ -330,3 +330,43 @@ imports PySide6, the enum is reported and makes `--check` fail but is not
 converted. astroid doesn't use type annotations and can't inspect
 compiled modules, so objects like annotated function arguments are still left
 for `--partial`.
+
+##### Enums from other Qt modules
+
+Enums from Qt modules that aren't part of Qt.py, like QScintilla or your own
+compiled Qt modules, can also be converted. Generate their enum mapping with that
+module installed, then pass it to any check or conversion with `--enums`. It can
+be used more than once. For example this QScintilla code:
+
+```py
+from PyQt5.Qsci import QsciScintilla
+
+
+class Editor(QsciScintilla):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setEolMode(self.EolUnix)
+        self.setFolding(QsciScintilla.BoxedTreeFoldStyle)
+```
+
+```bash
+$ python3.11 -m pip install Qt.py[convert] QScintilla==2.14.1 PyQt6-QScintilla==2.14.1
+$ python3.11 -m Qt_convert_enum --generate qsci.json --generate-module PyQt5.Qsci --generate-qt6-module PyQt6.Qsci
+Saved enums to: qsci.json
+$ python3.11 -m Qt_convert_enum /path/to/code --infer --write --enums qsci.json
+'editor.py': Replace 'QsciScintilla.BoxedTreeFoldStyle' => 'QsciScintilla.FoldStyle.BoxedTreeFoldStyle' (1)
+'editor.py':7: Replace 'self.EolUnix' => 'QsciScintilla.EolMode.EolUnix'
+2 enums changed.
+```
+
+```py
+        self.setEolMode(QsciScintilla.EolMode.EolUnix)
+        self.setFolding(QsciScintilla.FoldStyle.BoxedTreeFoldStyle)
+```
+
+Use the import path your code uses for `--generate-module`, `--infer` uses it to add any
+imports the change requires. If your code already uses `from PyQt5 import Qsci` or
+`import PyQt6.Qsci`, that is used instead of adding an import. `--generate-qt6-module` is optional, it converts short enums
+removed in Qt6 to their Qt6 name and reports the ones without a Qt6 equivalent.
+Modules only built for Qt6 don't have short
+enums, their Qt5 short names are generated from each enum's members.
