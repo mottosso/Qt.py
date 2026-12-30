@@ -140,10 +140,16 @@ class QtEnumConverter:
 
         relative_path = filepath.relative_to(root)
         changes = 0
+        # Every `Class.name` in the file. Searching the file for each of the keys in
+        # 'self.enum_map' is much slower.
+        names = {
+            f"{cls_name}.{name}"
+            for cls_name, name in re.findall(r"\b(\w+)(?=\.(\w+))", content)
+        }
         # Loop over all the keys in 'self.enum_map'. Perform a replacement in the
         # 'content' for each of them.
         for k, v in self.enum_map.items():
-            if k not in content:
+            if k not in names:
                 continue
             # Compile a regex pattern that only looks for the old enum (represented
             # by the key of 'self.enum_map') if it is surrounded by bounds. What we
@@ -204,6 +210,9 @@ class QtEnumConverter:
         changes = 0
         relative = filepath.relative_to(root)
         for ln, line in enumerate(content.split("\n")):
+            # Removing the full names below is slow, skip lines that can't match
+            if not self.partial_enum.search(line):
+                continue
             clean_line = line.rstrip()
             matches = set()
             for v in self.enum_map.values():
