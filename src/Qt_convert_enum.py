@@ -16,10 +16,12 @@ Note: This file can be omitted when vendoring Qt.py.
 
 import argparse
 import enum
+import io
 import json
 import os
 import re
 import sys
+import tokenize
 from pathlib import Path
 from typing import Optional
 
@@ -103,6 +105,22 @@ class QtEnumConverter:
             module = getattr(self.Qt, module_name)
             self.enums_for_module(module)
 
+    def read_file(self, filepath: Path, root: Path) -> tuple:
+        """Returns the content of a python file and its encoding.
+
+        Uses the encoding python does, utf-8 unless the file has a coding comment.
+        Both are None if the file can't be decoded, using replacement characters
+        would lose data when saving it. Newlines are not changed.
+        """
+        data = filepath.read_bytes()
+        try:
+            encoding, _ = tokenize.detect_encoding(io.BytesIO(data).readline)
+            return data.decode(encoding), encoding
+        except (SyntaxError, UnicodeDecodeError) as error:
+            relative_path = filepath.relative_to(root)
+            print(f"Failed to read {relative_path}: {error}", file=sys.stderr)
+            return None, None
+
     def convert_enums_in_file(self, filepath: Path, root: Path, dry_run: bool) -> int:
         """Convert the enums in the given file.
 
@@ -112,9 +130,9 @@ class QtEnumConverter:
             self.enums_for_qt_py()
 
         # Read the content
-        content = ""
-        with filepath.open("r", encoding="utf-8", newline="\n", errors="replace") as f:
-            content = f.read()
+        content, encoding = self.read_file(filepath, root)
+        if content is None:
+            return 0
 
         changes = 0
         # Loop over all the keys in 'self.enum_map'. Perform a replacement in the
@@ -146,11 +164,10 @@ class QtEnumConverter:
             # Record the number of enums updated in this file
             changes += n
 
-        if dry_run:
+        if dry_run or not changes:
             return changes
 
-        with filepath.open("w", encoding="utf-8", newline="\n", errors="replace") as f:
-            f.write(content)
+        filepath.write_bytes(content.encode(encoding))
         return changes
 
     def find_partials(self, filepath: Path, root: Path) -> int:
@@ -167,12 +184,13 @@ class QtEnumConverter:
             self.partial_enum = re.compile(rf"\.({'|'.join(enums)})(?!\w)")
 
         # Read the content
-        with filepath.open("r", encoding="utf-8", newline="\n", errors="replace") as f:
-            content = f.readlines()
+        content, _ = self.read_file(filepath, root)
+        if content is None:
+            return 0
 
         changes = 0
         relative = filepath.relative_to(root)
-        for ln, line in enumerate(content):
+        for ln, line in enumerate(content.split("\n")):
             clean_line = line.rstrip()
             matches = set()
             for v in self.enum_map.values():

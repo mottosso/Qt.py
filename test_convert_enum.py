@@ -169,3 +169,35 @@ def test_convert_files():
         2 partial enums found.
         """
     ).format(slash=os.sep)
+
+
+def test_convert_encoding():
+    """Files keep their encoding and are not changed if they can't be decoded."""
+    code_dir = TEMPDIR / "encoding"
+    code_dir.mkdir()
+    coding = "# -*- coding: latin-1 -*-\r\n"
+    files = {
+        "utf8.py": 'x = "é", QFrame.Box\r\n'.encode("utf-8"),
+        "utf8_bom.py": 'x = "é", QFrame.Box\r\n'.encode("utf-8-sig"),
+        "latin1.py": f'{coding}x = "é", QFrame.Box\r\n'.encode("latin-1"),
+        # Python can't run these: not utf-8 and an encoding that doesn't exist
+        "invalid.py": 'x = "é", QFrame.Box\r\n'.encode("latin-1"),
+        "unknown.py": b"# -*- coding: nope -*-\r\nx = QFrame.Box\r\n",
+    }
+    for name, data in files.items():
+        (code_dir / name).write_bytes(data)
+
+    proc = convert(code_dir, "--write")
+    assert proc.returncode == 0, proc.stderr
+    assert "3 enums changed." in proc.stdout
+    for name, data in files.items():
+        if name in ("invalid.py", "unknown.py"):
+            assert f"Failed to read {name}" in proc.stderr
+        else:
+            assert name not in proc.stderr
+            data = data.replace(b"QFrame.Box", b"QFrame.Shape.Box")
+        assert (code_dir / name).read_bytes() == data, name
+
+    proc = convert(code_dir, "--partial")
+    assert proc.returncode == 0, proc.stderr
+    assert "Failed to read invalid.py" in proc.stderr

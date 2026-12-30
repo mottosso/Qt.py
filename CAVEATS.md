@@ -275,7 +275,8 @@ $ pip3 install Qt.py PySide2
 $ python3 .../Qt_convert_enum.py /path/to/code/directory/to/update
 ```
 This will search every .py file in the directory recursively and list any short
-enums that need replaced in each file.
+enums that need replaced in each file. Files that can't be read using their encoding
+are reported and not changed.
 
 To actually update the code add `--write` flag. This updates existing files and
 does not make backups of the existing files, so make sure to do that first.
