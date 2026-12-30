@@ -56,10 +56,24 @@ in PyQt5 or PyQt6. For example PyQt doesn't have `Qt.WA_DropSiteRegistered` or i
 alias `Qt.WA_ForceAcceptDrops`, so both are converted to
 `Qt.WidgetAttribute.WA_DropSiteRegistered` which works in PySide2 and PySide6.
 
+Updating the enum mapping
+-------------------------
+ENUM_DATA is the json saved by `--generate` compressed with zlib and base85
+encoded. It's stored as {module: {class: {enum: [names]}}}, names renamed for
+Qt6 are stored as `name=qt6_name` like `MidButton=MiddleButton`. Names without a
+Qt6 equivalent are stored as `name=` like `WA_MacNoShadow=`, or with the full name
+to suggest if Qt6 moved it like `A4=QPageSize.PageSizeId.A4`. Generating it
+requires PySide2 and PySide6 installed in the same python, the tox env
+`membership-enums` generates `.members/enums.json`. Run it on Windows, other
+platforms don't have enums like `QSettings.Registry32Format`. Then update
+ENUM_DATA with:
+    python3 Qt_convert_enum.py --bake .members/enums.json
+
 Note: This file can be omitted when vendoring Qt.py.
 """
 
 import argparse
+import base64
 import enum
 import importlib
 import io
@@ -68,6 +82,7 @@ import os
 import re
 import sys
 import tokenize
+import zlib
 from pathlib import Path
 from typing import Optional
 
@@ -127,6 +142,7 @@ class QtEnumConverter:
         # generating the enum mapping
         self.qt5 = None
         self.qt6 = None
+        self.binding_info = ""
         self.modules_not_loaded = set()
         self.verbosity = verbosity
 
@@ -288,6 +304,48 @@ class QtEnumConverter:
                 )
             module = getattr(self.qt5, module_name)
             self.enums_for_module(module)
+
+        self.binding_info = (
+            f"{self.qt5.__binding__}=={self.qt5.__binding_version__}, "
+            f"{self.QT6_BINDING}=={self.qt6.__version__}"
+        )
+
+    def enum_data(self) -> dict:
+        """Returns the enums as {module: {class: {enum: [names]}}}.
+
+        Names Qt6 renamed are stored as "name=qt6_name" and names without a Qt6
+        equivalent as "name=" or "name=Class.Enum.name" if Qt6 moved it.
+        BINDING_INFO is the bindings used, MODULES_NOT_LOADED is only added if modules failed to load:
+            {
+                "BINDING_INFO": "PySide2==5.15.2.1, PySide6==6.5.3",
+                "MODULES_NOT_LOADED": ["QtWebEngineWidgets"],
+                "QtCore": {
+                    "Qt": {
+                        "MouseButton": ["LeftButton", "MidButton=MiddleButton"],
+                    },
+                },
+            }
+        """
+        data: dict = {}
+        for module_name, enums in self.enum_module.items():
+            for short_name, full_names in enums.items():
+                # "Qt.MidButton" -> "MidButton"
+                name = short_name.split(".")[1]
+                for full_name in full_names:
+                    # "Qt.MouseButton.MiddleButton" -> stored as "MidButton=MiddleButton"
+                    cls_name, enum_name, qt6_name = full_name.split(".")
+                    if short_name in self.no_qt6:
+                        entry = f"{name}={self.no_qt6[short_name]}"
+                    else:
+                        entry = name if qt6_name == name else f"{name}={qt6_name}"
+                    names = data.setdefault(module_name, {}).setdefault(cls_name, {})
+                    names = names.setdefault(enum_name, [])
+                    if entry not in names:
+                        names.append(entry)
+        data["BINDING_INFO"] = self.binding_info
+        if self.modules_not_loaded:
+            data["MODULES_NOT_LOADED"] = sorted(self.modules_not_loaded)
+        return data
 
     def read_file(self, filepath: Path, root: Path) -> tuple:
         """Returns the content of a python file and its encoding.
@@ -522,7 +580,7 @@ def parse_args():
         type=Path,
         nargs="?",
         help="Python file or directory to process recursively. Required unless "
-        "using --show.",
+        "using --show, --generate or --bake.",
     )
     parser.add_argument(
         "-v",
@@ -577,7 +635,7 @@ def parse_args():
 
     mapping = parser.add_argument_group(
         "enum mapping",
-        "Show the enums that can be converted. These don't use target.",
+        "Show or update the enums that can be converted. These don't use target.",
     )
     mapping.add_argument(
         "--show",
@@ -588,9 +646,22 @@ def parse_args():
         "have duplicate names on the same class causing ambiguity with short "
         "names. dups requires PySide6 and the others also require PySide2 installed.",
     )
+    mapping.add_argument(
+        "--generate",
+        type=Path,
+        metavar="PATH",
+        help="Generate the enum mapping and save it as json to PATH. Requires "
+        f"{QtEnumConverter.QT5_BINDING} and {QtEnumConverter.QT6_BINDING} installed.",
+    )
+    mapping.add_argument(
+        "--bake",
+        type=Path,
+        metavar="PATH",
+        help="Replace ENUM_DATA in this script with the json saved by --generate.",
+    )
 
     args = parser.parse_args()
-    if not args.show:
+    if not (args.show or args.generate or args.bake):
         # Without this a wrong path passes `--check`
         if args.target is None:
             parser.error("target is required")
@@ -611,6 +682,48 @@ def add_binding_info(data, qt, modules_not_loaded=None):
     # Add lists of modules that could not be imported
     if modules_not_loaded:
         data["MODULES_NOT_LOADED"] = sorted(modules_not_loaded)
+
+
+def encode_enum_data(data: dict) -> str:
+    """Compress the json data from `--generate` into the ENUM_DATA format."""
+    text = json.dumps(data, separators=(",", ":"), sort_keys=True)
+    return base64.b85encode(zlib.compress(text.encode("utf-8"), 9)).decode("ascii")
+
+
+def bake(path: Path):
+    """Replace ENUM_DATA in this file with the json data saved in path."""
+    with path.open(encoding="utf-8") as f:
+        encoded = encode_enum_data(json.load(f))
+    # Preserve this file's line endings
+    with open(__file__, encoding="utf-8", newline="") as f:
+        code = f.read()
+    nl = "\r\n" if "\r\n" in code else "\n"
+    # Split the data into 80 character string literals python joins together
+    lines = "".join(
+        f'    "{encoded[i : i + 80]}"{nl}' for i in range(0, len(encoded), 80)
+    )
+    # Replace everything from the `ENUM_DATA = (` line to the first line
+    # starting with `)`, which closes the ENUM_DATA string literals
+    code, count = re.subn(
+        r"^ENUM_DATA = \(\r?\n.*?^\)\r?\n",
+        lambda _: f"ENUM_DATA = ({nl}{lines}){nl}",
+        code,
+        count=1,
+        flags=re.MULTILINE | re.DOTALL,
+    )
+    if count != 1:
+        raise RuntimeError(f"ENUM_DATA not found in {__file__}")
+    with open(__file__, "w", encoding="utf-8", newline="") as f:
+        f.write(code)
+    print(f"Baked {path} into {__file__}")
+
+
+# The enum mapping generated by `--generate` as zlib compressed and base85
+# encoded json. Update it using `--bake`, see the module docstring.
+ENUM_DATA = (
+    # Placeholder for an empty mapping, replaced by running `--bake`
+    "c-pJ31ponc0Qm"
+)
 
 
 if __name__ == "__main__":
@@ -635,10 +748,21 @@ if __name__ == "__main__":
         sys.exit()
 
     mapper = QtEnumConverter(verbosity=args.verbosity, ignored=args.ignored)
-    mapper.enums_for_qt_py()
-
-    if args.show:
+    if args.generate:
+        mapper.enums_for_qt_py()
+        args.generate.parent.mkdir(parents=True, exist_ok=True)
+        with args.generate.open("w", encoding="utf-8", newline="\n") as f:
+            json.dump(mapper.enum_data(), f, indent=1, sort_keys=True)
+            f.write("\n")
+        print(f"Saved enums to: {args.generate}")
+        if mapper.modules_not_loaded:
+            # The enums of these modules are missing, don't let them get baked
+            sys.exit(f"Modules not loaded: {sorted(mapper.modules_not_loaded)}")
+    elif args.bake:
+        bake(args.bake)
+    elif args.show:
         # Show the conversion information gathered from PySide2 and PySide6
+        mapper.enums_for_qt_py()
         if args.show == "map":
             mappings = mapper.enum_map
         else:
@@ -652,6 +776,7 @@ if __name__ == "__main__":
         print(json.dumps(mappings, indent=4, sort_keys=True))
     else:
         # Search .py files and update to fully qualified enum names
+        mapper.enums_for_qt_py()
         changes = mapper.convert_all(
             args.target, dry_run=not args.write, partial=args.partial
         )

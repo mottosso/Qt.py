@@ -38,10 +38,13 @@ jobs:
           membership-py311-PyQt6.7,\
           membership-py313-PySide6.8,\
           membership-py313-PyQt6.8,\
+          membership-enums,\
           membership-end
           ls -lha .members
 
       - name: Upload membership report
+        # Upload even if a membership test fails so the reports can be inspected
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: membership-report
