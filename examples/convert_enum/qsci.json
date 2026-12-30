@@ -1,0 +1,14 @@
+{
+ "PyQt5.Qsci": {
+  "QsciScintilla": {
+   "EolMode": [
+    "EolMac",
+    "EolUnix",
+    "EolWindows"
+   ],
+   "FoldStyle": [
+    "BoxedTreeFoldStyle"
+   ]
+  }
+ }
+}
