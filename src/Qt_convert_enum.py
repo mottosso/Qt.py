@@ -2,8 +2,9 @@
 
 Qt6 bindings require fully qualified enums like `QFrame.Shape.Box` instead of
 the short form `QFrame.Box`. This script scans a directory of .py files and
-converts any uses of the short form into the fully qualified enum. PySide2 and
-PySide6 must be importable. Requires python 3.9 or newer.
+converts any uses of the short form into the fully qualified enum. No Qt binding
+is required to convert code, the enum mapping is baked into ENUM_DATA. It requires
+python 3.9 or newer, but this can be a different python than the code uses.
 
 Usage
 -----
@@ -310,8 +311,29 @@ class QtEnumConverter:
             f"{self.QT6_BINDING}=={self.qt6.__version__}"
         )
 
+    def load_enums(self, data=None):
+        """Include enums from data, defaults to the baked ENUM_DATA."""
+        if data is None:
+            data = decode_enum_data(ENUM_DATA)
+        self.binding_info = data.get("BINDING_INFO", self.binding_info)
+        for module_name, classes in data.items():
+            # Skip BINDING_INFO, etc.
+            if not isinstance(classes, dict):
+                continue
+            for cls_name, enums in classes.items():
+                for enum_name, names in enums.items():
+                    for name in names:
+                        # Renamed values are stored as `name=qt6_name`:
+                        # "MidButton=MiddleButton" -> ("MidButton", "MiddleButton")
+                        # "WA_MacNoShadow=" -> ("WA_MacNoShadow", ""), no Qt6 equivalent
+                        # "A4=QPageSize.PageSizeId.A4" is also not equivalent, Qt6 moved it
+                        # "Box" -> ("Box", None) and qt6_name defaults to name
+                        name, sep, value = name.partition("=")
+                        qt6_name = value if sep else None
+                        self.add_enum(module_name, cls_name, enum_name, name, qt6_name)
+
     def enum_data(self) -> dict:
-        """Returns the enums as {module: {class: {enum: [names]}}}.
+        """Returns the enums as {module: {class: {enum: [names]}}} for load_enums.
 
         Names Qt6 renamed are stored as "name=qt6_name" and names without a Qt6
         equivalent as "name=" or "name=Class.Enum.name" if Qt6 moved it.
@@ -372,9 +394,6 @@ class QtEnumConverter:
 
         Based on https://stackoverflow.com/a/72658216 by Kristof Mulier
         """
-        if not self.enum_map:
-            self.enums_for_qt_py()
-
         # Read the content
         content, encoding = self.read_file(filepath, root)
         if content is None:
@@ -452,9 +471,6 @@ class QtEnumConverter:
         We can't automatically replace them as this has a high likelihood of
         false positives.
         """
-        if not self.enum_map:
-            self.enums_for_qt_py()
-
         if not self.partial_enum:
             # Matches any enum value name after a "." like `self.Box`, but not
             # names that only start with one like `self.BoxLayout`. `QtCore.Signal`
@@ -494,6 +510,10 @@ class QtEnumConverter:
 
     def convert_all(self, directory: Path, dry_run: bool, partial: bool = False) -> int:
         """Search and replace all enums. directory can also be a single file."""
+        if not self.enum_map:
+            # Used from python without calling load_enums first
+            self.load_enums()
+
         if directory.is_file():
             if partial:
                 return self.find_partials(directory, directory.parent)
@@ -644,7 +664,7 @@ def parse_args():
         "fully qualified enums used to convert. modules: shows that mapping "
         "including the module it belongs to. dups: shows enums in PySide6 that "
         "have duplicate names on the same class causing ambiguity with short "
-        "names. dups requires PySide6 and the others also require PySide2 installed.",
+        "names. dups requires PySide6 installed.",
     )
     mapping.add_argument(
         "--generate",
@@ -672,22 +692,15 @@ def parse_args():
     return args
 
 
-def add_binding_info(data, qt, modules_not_loaded=None):
-    """Adds info on the PySide version used to generate this dict.
-
-    Uses the name BINDING_INFO, etc as this normally gets sorted to the top of
-    the json output when using `sort_keys`.
-    """
-    data["BINDING_INFO"] = f"{qt.__binding__}=={qt.__binding_version__}"
-    # Add lists of modules that could not be imported
-    if modules_not_loaded:
-        data["MODULES_NOT_LOADED"] = sorted(modules_not_loaded)
-
-
 def encode_enum_data(data: dict) -> str:
     """Compress the json data from `--generate` into the ENUM_DATA format."""
     text = json.dumps(data, separators=(",", ":"), sort_keys=True)
     return base64.b85encode(zlib.compress(text.encode("utf-8"), 9)).decode("ascii")
+
+
+def decode_enum_data(encoded: str) -> dict:
+    """Returns the json data compressed by encode_enum_data."""
+    return json.loads(zlib.decompress(base64.b85decode(encoded)))
 
 
 def bake(path: Path):
@@ -1562,6 +1575,7 @@ ENUM_DATA = (
 
 
 if __name__ == "__main__":
+    # Only checked when run as a script, tests.py loads ENUM_DATA using python 3.7
     if sys.version_info < (3, 9):
         sys.exit("Qt_convert_enum.py requires python 3.9 or newer.")
 
@@ -1578,7 +1592,8 @@ if __name__ == "__main__":
         # Show duplicate enum short names found in PySide6
         checker = DuplicateEnums()
         dups = checker.enums_for_qt_py()
-        add_binding_info(dups, checker.Qt)
+        qt = checker.Qt
+        dups["BINDING_INFO"] = f"{qt.__binding__}=={qt.__binding_version__}"
         print(json.dumps(dups, indent=4, sort_keys=True))
         sys.exit()
 
@@ -1596,13 +1611,13 @@ if __name__ == "__main__":
     elif args.bake:
         bake(args.bake)
     elif args.show:
-        # Show the conversion information gathered from PySide2 and PySide6
-        mapper.enums_for_qt_py()
+        # Show the baked conversion information
+        mapper.load_enums()
         if args.show == "map":
             mappings = mapper.enum_map
         else:
             mappings = mapper.enum_module  # type: ignore[assignment]
-        add_binding_info(mappings, mapper.qt5, mapper.modules_not_loaded)
+        mappings["BINDING_INFO"] = mapper.binding_info  # type: ignore[assignment]
         # These are reported instead of being converted to the mapped name. The
         # value is the suggested replacement if there is one.
         mappings["NO_QT6_EQUIVALENT"] = {  # type: ignore[assignment]
@@ -1611,7 +1626,7 @@ if __name__ == "__main__":
         print(json.dumps(mappings, indent=4, sort_keys=True))
     else:
         # Search .py files and update to fully qualified enum names
-        mapper.enums_for_qt_py()
+        mapper.load_enums()
         changes = mapper.convert_all(
             args.target, dry_run=not args.write, partial=args.partial
         )

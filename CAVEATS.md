@@ -268,14 +268,16 @@ encouraged to use the fully qualified names for future proofing.
 
 To convert existing code from short to fully qualified enum names use the
 [Qt_convert_enum.py](src/Qt_convert_enum.py) script included with Qt.py. It requires
-python 3.9 or newer.
+python 3.9 or newer, but this can be a different python than your code uses.
 
 ```bash
-$ pip3 install Qt.py PySide2 PySide6
+$ pip3 install Qt.py
 $ python3 .../Qt_convert_enum.py /path/to/code/directory/to/update
 ```
-Short enums removed from Qt6 like `Qt.MidButton` are converted to the alias Qt6
-still has, `Qt.MouseButton.MiddleButton`.
+No Qt binding is required, the enum mapping is generated from PySide2 and
+PySide6 and included in the script. Short enums removed from Qt6 like
+`Qt.MidButton` are converted to the alias Qt6 still has,
+`Qt.MouseButton.MiddleButton`.
 
 Short enums without a Qt6 equivalent like `Qt.WA_MacNoShadow` or `QPrinter.A4` are
 not converted. They are reported with their line number so you can fix them manually:

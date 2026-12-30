@@ -1,11 +1,14 @@
 """End to end tests of Qt_convert_enum.py
 
-Requires PySide2 and PySide6, run using `tox -e convert`.
+Converts code using the baked ENUM_DATA with the Qt binding and Qt.py imports
+blocked, like a python environment without any Qt binding installed.
+Run using `tox -e convert`.
 """
 
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -14,6 +17,12 @@ import textwrap
 from pathlib import Path
 
 CODE_PATH = Path(__file__).parent / "src" / "Qt_convert_enum.py"
+# Runs the script passed as the first argument with Qt bindings and Qt.py blocked
+BLOCKED = (
+    "import runpy, sys; "
+    "sys.modules.update(dict.fromkeys(['PySide2', 'PySide6', 'Qt'])); "
+    "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+)
 
 # Set by setUpModule, the temp dir for test files
 TEMPDIR = Path()
@@ -29,8 +38,8 @@ def tearDownModule():
 
 
 def convert(*args, env=None):
-    """Run Qt_convert_enum.py."""
-    cmd = [sys.executable, str(CODE_PATH)]
+    """Run Qt_convert_enum.py without any Qt binding or Qt.py."""
+    cmd = [sys.executable, "-c", BLOCKED, str(CODE_PATH)]
     cmd.extend(str(arg) for arg in args)
     return subprocess.run(
         cmd,
@@ -77,6 +86,7 @@ def test_python_version():
 def test_show_map():
     """Test enum map generation for conversion from short to long enums"""
     data = show("map")
+    assert data["BINDING_INFO"].startswith("PySide2==5.15")
     assert data["Qt.WindowActive"] == "Qt.WindowState.WindowActive"
     assert data["QAbstractItemView.Box"] == "QAbstractItemView.Shape.Box"
     assert data["QFrame.Box"] == "QFrame.Shape.Box"
@@ -205,6 +215,16 @@ def test_convert_files():
     ).format(slash=os.sep)
 
 
+def test_blocked():
+    """Check the Qt imports are blocked, so the tests prove they aren't needed.
+
+    `--generate` has to import Qt.py so it fails if the import is blocked.
+    """
+    proc = convert("--generate", TEMPDIR / "enums.json")
+    assert proc.returncode != 0
+    assert "import of Qt halted" in proc.stderr
+
+
 def test_convert_no_qt6():
     """Enums without a Qt6 equivalent are reported but not converted."""
     code_dir = TEMPDIR / "no_qt6"
@@ -253,6 +273,16 @@ def test_convert_no_qt6():
     proc = convert(code_dir, "--check")
     assert proc.returncode == 1, proc.stderr
     assert f"0 enums require changes.\n3 {summary}" in proc.stdout
+
+
+def test_convert_from_python():
+    """QtEnumConverter can be used without calling load_enums."""
+    path = TEMPDIR / "from_python.py"
+    path.write_text("QFrame.Box\nself.Box\n")
+    cls = runpy.run_path(str(CODE_PATH))["QtEnumConverter"]
+    assert cls().convert_all(path, dry_run=True, partial=True) == 2
+    assert cls().convert_all(path, dry_run=False) == 1
+    assert path.read_text() == "QFrame.Shape.Box\nself.Box\n"
 
 
 def test_convert_encoding():

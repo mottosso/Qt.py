@@ -627,7 +627,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for more of the good stuff.
     - `test-*-*-impl` runs implementation tests defined in test.py.
     - `test-*-*-caveats` tests the code found in [`CAVEATS.md`](CAVEATS.md).
     - `test-*-*-examples` tests the code found in [/examples](examples).
-- `convert` runs the end to end tests of [`Qt_convert_enum.py`](src/Qt_convert_enum.py) in [`test_convert_enum.py`](test_convert_enum.py).
+- `convert` runs the end to end tests of [`Qt_convert_enum.py`](src/Qt_convert_enum.py) in [`test_convert_enum.py`](test_convert_enum.py) without any Qt bindings installed.
 - `check`, `format` and `mypy` check the code quality using ruff and mypy.
 
 **Upload to PyPI**

@@ -295,6 +295,22 @@ def generate_common_members():
         write_member_files(qt6_common, "common_members_qt6.json", "members_qt6.md")
 
 
+def flatten_enums(data):
+    """Returns the names in an enums.json as a set.
+
+    For example "QtCore.Qt.MouseButton.MidButton=MiddleButton".
+    """
+    return {
+        f"{module}.{cls}.{enum_name}.{name}"
+        for module, classes in data.items()
+        # Skip BINDING_INFO
+        if isinstance(classes, dict)
+        for cls, enums in classes.items()
+        for enum_name, names in enums.items()
+        for name in names
+    }
+
+
 if __name__ == "__main__":
     # Parse command line arguments
     parser = ArgumentParser(
