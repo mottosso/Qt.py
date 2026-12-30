@@ -1,3 +1,5 @@
+import enum
+import importlib
 import os
 import re
 import pkgutil
@@ -10,6 +12,10 @@ from pathlib import Path
 
 
 MEMBERSHIP_PATH = Path("./.members")
+
+# Prefix of the files containing the enums of each binding. generate_common_members
+# finds the membership files by the start of their name, so this can't start with "Py".
+ENUMS_PREFIX = "enums_"
 
 SKIP_MODULES = [
     "PyQt5.Qt",  # This module only exists in PyQt5 and is not exposed by Qt.py
@@ -114,6 +120,63 @@ def write_markdown_tables(rows, filename, headers):
                 write_markdown_row(data_file, row, cls_width)
             data_file.write("\n")
     print("--> Wrote " + filename.name)
+
+
+def enum_members(binding_name, members):
+    """Returns the enums of a Qt binding and their values.
+
+    Args:
+        binding_name: The Qt binding to inspect like "PySide6".
+        members: The names in each module as {module: [names]}.
+
+    The enums are returned as {module: {class: {enum: {name: value}}}}. This
+    includes enums inherited from base classes. For the Qt5 bindings these are
+    the names accessible with both `Class.name` and `Class.Enum.name`.
+
+    Note: Aliases the binding doesn't list in dir() are not included, like
+    PySide6's `QFile.MemoryMapFlags` alias of `QFile.MemoryMapFlag`.
+    """
+    ret = {}
+
+    def add_enum(module_name, cls_name, enum_name, name, value):
+        try:
+            # Qt6 bindings use enum.Enum, these can't be directly cast to int
+            value = int(getattr(value, "value", value))
+        except (TypeError, ValueError):
+            return
+        classes = ret.setdefault(module_name, {})
+        classes.setdefault(cls_name, {}).setdefault(enum_name, {})[name] = value
+
+    for module_name, cls_names in members.items():
+        if not module_name.startswith("Qt"):
+            continue
+        try:
+            module = importlib.import_module(f"{binding_name}.{module_name}")
+        except ImportError as error:
+            print("WARNING: Skipped enums", module_name, error)
+            continue
+        for cls_name in cls_names:
+            cls = getattr(module, cls_name, None)
+            if not isinstance(cls, type) or issubclass(cls, enum.Enum):
+                continue
+            for name in dir(cls):
+                # sip raises AttributeError for instance attributes
+                obj = getattr(cls, name, None)
+                if isinstance(obj, enum.EnumMeta):
+                    # Qt6 bindings: `__members__` also includes aliases
+                    for value_name, value in obj.__members__.items():
+                        add_enum(module_name, cls_name, name, value_name, value)
+                    continue
+                # Qt5 bindings: The type of an enum value is its enum
+                enum_type = type(obj)
+                enum_name = enum_type.__name__
+                if getattr(cls, enum_name, None) is not enum_type:
+                    continue
+                # Skip values that aren't enum members like `QSysInfo.WindowsVersion`
+                if getattr(enum_type, name, None) == obj:
+                    add_enum(module_name, cls_name, enum_name, name, obj)
+
+    return ret
 
 
 def compare(dicts):
@@ -243,6 +306,55 @@ def write_member_files(memberships, json_name=None, markdown_name=None):
         write_markdown_tables(members, filename, headers)
 
 
+def write_enums_markdown(binding_enums, filename):
+    """Write a markdown table of the enum names that are not in every binding.
+
+    Only includes classes that are in all bindings. The module is ignored as Qt6
+    moved some classes. Classes sharing the same enum, normally by inheriting it,
+    are combined into one row.
+
+    Args:
+        binding_enums: A dict of the enum_members output for each Qt binding.
+        filename: The path of the markdown file to write.
+    """
+    # The bindings that have each (class, enum, name)
+    found = {}
+    binding_classes = []
+    for binding, modules in binding_enums.items():
+        classes = set()
+        for module in modules.values():
+            for cls_name, enums in module.items():
+                classes.add(cls_name)
+                for enum_name, names in enums.items():
+                    for name in names:
+                        key = (cls_name, enum_name, name)
+                        found.setdefault(key, set()).add(binding)
+        binding_classes.append(classes)
+    common_classes = set.intersection(*binding_classes)
+
+    # Combine the classes with the same difference
+    rows = {}
+    for (cls_name, enum_name, name), bindings in found.items():
+        if cls_name in common_classes and len(bindings) < len(binding_enums):
+            columns = tuple("X" if b in bindings else " " for b in binding_enums)
+            rows.setdefault((enum_name, name, columns), []).append(cls_name)
+
+    headers = [b.replace("-", " ", 1).replace("_", " ") for b in binding_enums]
+    headers = ["Enum", "Name"] + headers + ["Classes"]
+    with filename.open("w") as data_file:
+        data_file.write("# Enum names that are not in every binding\n\n")
+        write_markdown_row(data_file, headers)
+        write_markdown_row(data_file, ["---" for _ in headers])
+        for (enum_name, name, columns), cls_names in sorted(rows.items()):
+            # The base class normally has the shortest name, like QEvent
+            cls_names = sorted(cls_names, key=lambda n: (len(n), n))
+            classes = ", ".join(cls_names[:5])
+            if len(cls_names) > 5:
+                classes = f"{cls_names[0]} and {len(cls_names) - 1} others"
+            write_markdown_row(data_file, [enum_name, name, *columns, classes])
+    print("--> Wrote " + filename.name)
+
+
 def sort_qt_file(path):
     """Sort a Qt filename consistently by major/minor qt and python version.
 
@@ -293,6 +405,15 @@ def generate_common_members():
     qt6_common = members_for_binding_names(BINDING_NAMES_QT6, memberships)
     if qt6_common:
         write_member_files(qt6_common, "common_members_qt6.json", "members_qt6.md")
+
+    # Generate a report of the enum differences between bindings
+    enums = {}
+    for name in memberships:
+        path = MEMBERSHIP_PATH / f"{ENUMS_PREFIX}{name}.json"
+        if path.exists():
+            enums[name] = read_json(path)
+    if enums:
+        write_enums_markdown(enums, MEMBERSHIP_PATH / "enums.md")
 
 
 def flatten_enums(data):
@@ -416,5 +537,7 @@ if __name__ == "__main__":
         else:
             qtver = binding.QtCore.PYQT_VERSION_STR
         pyver = platform.python_version()
-        filepath = MEMBERSHIP_PATH / f"{binding.__name__}-{qtver}_py-{pyver}.json"
-        write_json(sorted_members, filepath)
+        name = f"{binding.__name__}-{qtver}_py-{pyver}.json"
+        write_json(sorted_members, MEMBERSHIP_PATH / name)
+        enums = enum_members(binding.__name__, sorted_members)
+        write_json(enums, MEMBERSHIP_PATH / f"{ENUMS_PREFIX}{name}")
