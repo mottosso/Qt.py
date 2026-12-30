@@ -16,6 +16,7 @@ were/require changing.
 
 Some short enums have no Qt6 equivalent, like `Qt.WA_MacNoShadow`. These are
 reported with their line number but not converted, they need to be fixed manually.
+If Qt6 moved the enum the report suggests what to use instead, see MOVED_ENUMS.
 
 Only enums accessed from a Qt class name like `QFrame.Box` are converted. Add
 `--partial` to report other possible uses like `self.Box` that need fixing.
@@ -71,6 +72,33 @@ from pathlib import Path
 from typing import Optional
 
 
+# Enums Qt6 moved or renamed: {old enum: (new module, new enum, suggestion)}. Code
+# using these can't be converted by only changing the name, so the suggestion is
+# added to the report. "{}" is replaced with the new name. `--generate` only
+# suggests names that exist in Qt6.
+_PDF_PAGE_SIZE = "QPageSize({}), PySide2's QPdfWriter only accepts the old enum"
+MOVED_ENUMS = {
+    "QLibraryInfo.LibraryLocation": (
+        "QtCore",
+        "QLibraryInfo.LibraryPath",
+        "{}, Qt6 only",
+    ),
+    "QLineF.IntersectType": (
+        "QtCore",
+        "QLineF.IntersectionType",
+        "{}, Qt6 only",
+    ),
+    "QPagedPaintDevice.PageSize": ("QtGui", "QPageSize.PageSizeId", _PDF_PAGE_SIZE),
+    "QPdfWriter.PageSize": ("QtGui", "QPageSize.PageSizeId", _PDF_PAGE_SIZE),
+    "QPrinter.Orientation": (
+        "QtGui",
+        "QPageLayout.Orientation",
+        "{} with setPageOrientation()",
+    ),
+    "QPrinter.PageSize": ("QtGui", "QPageSize.PageSizeId", "QPageSize({})"),
+}
+
+
 def qt_for_binding(binding):
     """Import Qt module with the requested binding."""
     os.environ["QT_PREFERRED_BINDING"] = binding
@@ -112,8 +140,10 @@ class QtEnumConverter:
         # Just the enum value names like "Box"
         self.enum_names: set[str] = set()
         # Short enum names that don't have a Qt6 equivalent. These are reported
-        # instead of being converted to the name in enum_map.
-        self.no_qt6: set[str] = set()
+        # instead of being converted to the name in enum_map. The value is the
+        # full name of the enum Qt6 moved it to, or an empty string:
+        # {"QPrinter.A4": "QPageSize.PageSizeId.A4", "Qt.WA_MacNoShadow": ""}
+        self.no_qt6: dict[str, str] = {}
         # The number of uses of no_qt6 enums found when converting files
         self.manual_fixes = 0
         # Files that were not fully checked or saved because of an error
@@ -164,36 +194,66 @@ class QtEnumConverter:
         Only QT5_BINDING's values are compared to find aliases, Qt6 renumbered
         some enums like `QLocale.Country`.
 
-        Returns an empty string if there is no QT6_BINDING equivalent.
+        If there is no QT6_BINDING equivalent, returns the full name of the enum
+        it moved to like `QPageSize.PageSizeId.A4` or an empty string.
         """
         if qt6_cls is None:
             # Unable to check if the enum exists
             return name
         qt6_enum = getattr(qt6_cls, enum_name, None)
         if qt6_enum is None:
-            return ""
+            return self.moved_name(cls, enum_name, name)
         if hasattr(qt6_enum, name):
             return name
         for alias in dir(cls):
             obj = getattr(cls, alias, None)
             if type(obj) is type(value) and obj == value and hasattr(qt6_enum, alias):
                 return alias
-        return ""
+        return self.moved_name(cls, enum_name, name)
+
+    def moved_name(self, cls, enum_name, name):
+        """Returns the full name in QT6_BINDING of an enum in MOVED_ENUMS.
+
+        Returns an empty string if it wasn't moved or name no longer exists.
+        """
+        moved = MOVED_ENUMS.get(f"{cls.__name__}.{enum_name}")
+        if moved is None:
+            return ""
+        module_name, new_enum, _ = moved
+        obj = importlib.import_module(f"{self.QT6_BINDING}.{module_name}")
+        # A missing class or enum raises an error, MOVED_ENUMS needs to be updated
+        for attr in new_enum.split("."):
+            obj = getattr(obj, attr)
+        return f"{new_enum}.{name}" if hasattr(obj, name) else ""
+
+    def suggestion(self, short_name) -> str:
+        """Returns what to use instead of a no_qt6 enum, empty if unknown."""
+        new_name = self.no_qt6[short_name]
+        if not new_name:
+            return ""
+        # "QPrinter.PageSize.A4" -> "QPrinter.PageSize"
+        old_enum = self.enum_map[short_name].rpartition(".")[0]
+        template = MOVED_ENUMS[old_enum][2] if old_enum in MOVED_ENUMS else "{}"
+        return template.format(new_name)
 
     def add_enum(self, module_name, cls_name, enum_name, name, qt6_name=None):
         """Record that `cls_name.name` should become `cls_name.enum_name.qt6_name`.
 
-        qt6_name defaults to name. If it's an empty string there is no Qt6
-        equivalent, so uses of the enum are reported but not converted.
+        qt6_name defaults to name. If it's an empty string or the full name of
+        another enum like `QPageSize.PageSizeId.A4` there is no Qt6 equivalent,
+        so uses of the enum are reported but not converted.
         """
+        moved_name = None
+        if qt6_name is not None and (not qt6_name or "." in qt6_name):
+            moved_name, qt6_name = qt6_name, None
         short_name = f"{cls_name}.{name}"
         full_name = f"{cls_name}.{enum_name}.{qt6_name or name}"
         self.enum_map[short_name] = full_name
         # Like enum_map the last enum added is used
-        if qt6_name == "":
-            self.no_qt6.add(short_name)
+        if moved_name is None:
+            self.no_qt6.pop(short_name, None)
         else:
-            self.no_qt6.discard(short_name)
+            self.no_qt6[short_name] = moved_name
         self.enum_module.setdefault(module_name, {}).setdefault(short_name, []).append(
             full_name
         )
@@ -323,6 +383,9 @@ class QtEnumConverter:
         self.manual_fixes += 1
         q = "'"
         msg = f"{q}{short_name}{q} has no Qt6 equivalent, fix manually"
+        suggestion = self.suggestion(short_name)
+        if suggestion:
+            msg = f"{msg}: use {suggestion}"
         print(f"{q}{relative_path}{q}:{lineno}: {msg}")
 
     def find_partials(self, filepath: Path, root: Path) -> int:
@@ -581,8 +644,11 @@ if __name__ == "__main__":
         else:
             mappings = mapper.enum_module  # type: ignore[assignment]
         add_binding_info(mappings, mapper.qt5, mapper.modules_not_loaded)
-        # These are reported instead of being converted to the mapped name
-        mappings["NO_QT6_EQUIVALENT"] = sorted(mapper.no_qt6)  # type: ignore[assignment]
+        # These are reported instead of being converted to the mapped name. The
+        # value is the suggested replacement if there is one.
+        mappings["NO_QT6_EQUIVALENT"] = {  # type: ignore[assignment]
+            name: mapper.suggestion(name) for name in mapper.no_qt6
+        }
         print(json.dumps(mappings, indent=4, sort_keys=True))
     else:
         # Search .py files and update to fully qualified enum names

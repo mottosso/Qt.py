@@ -282,8 +282,11 @@ not converted. They are reported with their line number so you can fix them manu
 
 ```
 'example.py':5: 'Qt.WA_MacNoShadow' has no Qt6 equivalent, fix manually
-'example.py':8: 'QPrinter.A4' has no Qt6 equivalent, fix manually
+'example.py':8: 'QPrinter.A4' has no Qt6 equivalent, fix manually: use QPageSize(QPageSize.PageSizeId.A4)
 ```
+
+If Qt6 moved the enum the report suggests what to use instead. These aren't
+converted automatically because the code using the enum may also need to change.
 
 These make `--check` fail. If the code only runs in Qt5, use
 the fully qualified name `Qt.WidgetAttribute.WA_MacNoShadow` so it's not reported.

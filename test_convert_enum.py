@@ -90,10 +90,27 @@ def test_show_map():
     # Enums without a Qt6 equivalent are listed so they aren't converted
     no_qt6 = data["NO_QT6_EQUIVALENT"]
     assert "QLocale.Ahom" in no_qt6  # Only the member was removed
-    assert "Qt.WA_MacNoShadow" in no_qt6
+    assert no_qt6["Qt.WA_MacNoShadow"] == ""
     # Qt6 moved this class to QtSvgWidgets
     assert "QGraphicsSvgItem.ItemMatrixChange" in no_qt6
     assert "QGraphicsSvgItem.ItemIsMovable" not in no_qt6
+    # Enums Qt6 moved have a suggested replacement
+    page_size = "QPageSize(QPageSize.PageSizeId.A4)"
+    assert no_qt6["QPrinter.A4"] == page_size
+    assert no_qt6["QPdfWriter.A4"].startswith(f"{page_size}, PySide2")
+    assert no_qt6["QPagedPaintDevice.A4"].startswith(f"{page_size}, PySide2")
+    assert no_qt6["QPrinter.Landscape"] == (
+        "QPageLayout.Orientation.Landscape with setPageOrientation()"
+    )
+    assert no_qt6["QLineF.NoIntersection"] == (
+        "QLineF.IntersectionType.NoIntersection, Qt6 only"
+    )
+    assert no_qt6["QLibraryInfo.DataPath"] == (
+        "QLibraryInfo.LibraryPath.DataPath, Qt6 only"
+    )
+    # The new enums don't have these names so nothing is suggested
+    assert no_qt6["QPrinter.NPageSize"] == ""
+    assert no_qt6["QLibraryInfo.ImportsPath"] == ""
     assert "Qt.MidButton" not in no_qt6
     assert "QFrame.Box" not in no_qt6
     # Values that aren't enum members like the running Windows version
@@ -202,13 +219,15 @@ def test_convert_no_qt6():
                 return QPrinter.A4, QPrinter.A4, QtCore.Qt.MidButton
 
 
-        # Enums can be removed from an enum that still exists
+        # Nothing is suggested for this enum
         QtCore.Qt.WA_MacNoClickThrough
         # Fully qualified enums are not reported
         QtCore.Qt.WidgetAttribute.WA_MacNoShadow
         """
     write_code(code_dir, {"example.py": code})
-    msg = "has no Qt6 equivalent, fix manually\n"
+    msg = (
+        "has no Qt6 equivalent, fix manually: use QPageSize(QPageSize.PageSizeId.A4)\n"
+    )
     report = f"'example.py':8: 'QPrinter.A4' {msg}" * 2
     summary = "enums have no Qt6 equivalent and need to be fixed manually."
 
