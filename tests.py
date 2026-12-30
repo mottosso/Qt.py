@@ -426,6 +426,29 @@ def subprocess_check_output(cmd, **kwargs):
     return subprocess.check_output(cmd, **kwargs)
 
 
+def test_qinstallmessagehandler():
+    """QtCompat.qInstallMessageHandler installs a working message handler"""
+    from Qt import QtCompat, QtCore
+
+    received = []
+
+    def handler(msgType, logContext, msg):
+        received.append((msgType, logContext, msg))
+
+    QtCompat.qInstallMessageHandler(handler)
+    try:
+        # Make Qt log a warning instead of calling `QtCore.qDebug`. Calling that
+        # from python corrupts memory and randomly segfaults in PyQt5 5.15.12+.
+        QtCore.QObject().startTimer(-1)
+    finally:
+        QtCompat.qInstallMessageHandler(None)
+
+    assert received, "Message handler was never invoked"
+    msgType, logContext, msg = received[0]
+    assert isinstance(msg, str), "Expected msg to be str, got %r" % type(msg)
+    assert "negative interval" in msg
+
+
 @contextlib.contextmanager
 def auto_close_dialog(method="accept"):
     """A context that closes any QDialog opened inside it without showing it.
@@ -1494,13 +1517,37 @@ def test_misplaced():
     # This effectively does this comparison
     #   `assert Qt.QtGui.QAction == Qt.QtWidgets.QAction`
     for src, dests in multi_dests.items():
-        if src == "QtGui.QRegularExpressionValidator" and (Qt.IsPySide2 or Qt.IsPyQt5):
-            # In Qt5 QRegExpValidator is its own class, not an alias
-            continue
         src_obj = from_dot_str(src)
         for dest in dests:
             dest_obj = from_dot_str(dest)
             assert src_obj == dest_obj, f"Checking {src} <> {dest}"
+
+
+def test_misplaced_duplicates():
+    """Check for any `Qt._misplaced_members` where the src matches the destination
+    across all bindings. These are redundant and should be removed. They likely
+    were added to support changes from previous bindings."""
+    import Qt
+
+    misplaced = Qt._misplaced_members  # type: ignore
+    all_bindings = list(misplaced.keys())
+
+    # Find members present across all bindings
+    common_keys = set.intersection(*(set(m.keys()) for m in misplaced.values()))
+    common_keys.discard("__extras__")
+
+    # Find any misplaced mappings that have identical src and dest and are
+    # identical across all bindings.
+    duplicates = [
+        member
+        for member in sorted(common_keys)
+        if all(misplaced[b][member] == member for b in all_bindings)
+    ]
+
+    assert not duplicates, (
+        "Remove identical entries from Qt._misplaced_members, they are "
+        f"identical across all bindings: {duplicates}"
+    )
 
 
 def test__extras__():
