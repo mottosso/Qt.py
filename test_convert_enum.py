@@ -1,6 +1,6 @@
 """End to end tests of Qt_convert_enum.py
 
-Requires PySide2, run using `tox -e convert`.
+Requires PySide2 and PySide6, run using `tox -e convert`.
 """
 
 import json
@@ -82,6 +82,13 @@ def test_show_map():
     assert data["QFrame.Box"] == "QFrame.Shape.Box"
     assert data["QTreeWidget.Box"] == "QTreeWidget.Shape.Box"
     assert data["QStyle.CC_ComboBox"] == "QStyle.ComplexControl.CC_ComboBox"
+    # Aliases removed from Qt6 use the alias Qt6 still has
+    assert data["Qt.MidButton"] == "Qt.MouseButton.MiddleButton"
+    assert data["QPalette.Background"] == "QPalette.ColorRole.Window"
+    # Qt6 renumbered this enum, in PySide6 Tokelau's old value is Slovenia
+    assert data["QLocale.Tokelau"] == "QLocale.Country.TokelauCountry"
+    # Values that aren't enum members like the running Windows version
+    assert "QSysInfo.WindowsVersion" not in data
 
 
 def test_show_modules():
@@ -243,6 +250,14 @@ def test_convert_similar_names():
     assert "1 enums changed." in proc.stdout
     code = (code_dir / "example.py").read_text()
     assert code == "QFrame_Box = QFrame.Shape.Box\n"
+
+
+def test_partial_renamed():
+    """`--partial` finds the short names of enums Qt6 renamed."""
+    code_dir = TEMPDIR / "partial_renamed"
+    write_code(code_dir, {"example.py": "palette.Background\n"})
+    proc = convert(code_dir, "--partial")
+    assert "for Background\n1 partial enums found." in proc.stdout, proc.stderr
 
 
 def test_partial_signal():

@@ -1,22 +1,60 @@
 """Tool to convert short form Qt enums to fully qualified enums in python code.
 
-This script uses PySide2 to build a mapping between short enums and their fully
-qualified enums. It scans a directory of .py files and converts any uses of the
-short form into the fully qualified enum. PySide2 must be importable.
-Requires python 3.9 or newer.
+Qt6 bindings require fully qualified enums like `QFrame.Shape.Box` instead of
+the short form `QFrame.Box`. This script scans a directory of .py files and
+converts any uses of the short form into the fully qualified enum. PySide2 and
+PySide6 must be importable. Requires python 3.9 or newer.
 
+Usage
+-----
 Show how many times a given short enum will be replaced for each file:
-    python3 enum_converter.py /path/to/source/code
+    python3 Qt_convert_enum.py /path/to/source/code
 
 Add the `--write` argument to actually modify the files. This does not make
 backups of the files changed. Add `--check` to make the return code 1 if any enums
 were/require changing.
+
+Only enums accessed from a Qt class name like `QFrame.Box` are converted. Add
+`--partial` to report other possible uses like `self.Box` that need fixing.
+
+Use `--show map` to print every short enum and the fully qualified enum it is
+converted to.
+
+How the enum mapping is generated
+---------------------------------
+The short enums are found by inspecting every class in Qt.py's common members
+using PySide2 (QT5_BINDING). Each short enum `Class.Value` is mapped to
+`Class.Enum.Value` using the enum it belongs to. Attributes that hold an enum
+value but aren't an enum member are skipped, like `QSysInfo.WindowsVersion`
+which is the version of Windows running the script.
+
+Qt6 removed some short enums that were only deprecated aliases in Qt5, like
+`Qt.MidButton` which is an alias of `Qt.MiddleButton`. In PySide2 both
+`Qt.MouseButton.MidButton` and `Qt.MouseButton.MiddleButton` exist, but PySide6
+(QT6_BINDING) only has `Qt.MouseButton.MiddleButton`. For each name PySide6
+doesn't have, the other names with the same value in PySide2 are its aliases. The
+one PySide6 still has is used, so `Qt.MidButton` is converted to
+`Qt.MouseButton.MiddleButton`. Because PySide2 must have the alias, the
+converted code still works in PySide2.
+
+PySide6's values are not used to find the Qt6 name. Qt6 renumbered some enums,
+for example PySide2's value for `QLocale.Tokelau` is `QLocale.Slovenia` in
+PySide6, and renaming it to `Slovenia` would silently change the code's behavior.
+Its alias `QLocale.TokelauCountry` is used instead.
+Names without a matching alias keep their PySide2 name. Classes Qt6 moved to
+another module are found using Qt.py's misplaced members.
+
+The converted names are checked against PySide2 and PySide6. They may not exist
+in PyQt5 or PyQt6. For example PyQt doesn't have `Qt.WA_DropSiteRegistered` or its
+alias `Qt.WA_ForceAcceptDrops`, so both are converted to
+`Qt.WidgetAttribute.WA_DropSiteRegistered` which works in PySide2 and PySide6.
 
 Note: This file can be omitted when vendoring Qt.py.
 """
 
 import argparse
 import enum
+import importlib
 import io
 import json
 import os
@@ -44,15 +82,18 @@ def qt_for_binding(binding):
 
 class QtEnumConverter:
     DEFAULT_IGNORED = ".tox,.eggs,build,dist"
+    # The Qt binding providing the short enums to convert
+    QT5_BINDING = "PySide2"
+    # The Qt binding the converted enum names must exist in
+    QT6_BINDING = "PySide6"
 
     def __init__(self, verbosity=0, ignored: str = DEFAULT_IGNORED):
         self.ignored = ignored.split(",")
-        self.Qt = qt_for_binding("PySide2")
+        # Qt.py using QT5_BINDING and the QT6_BINDING package, only imported when
+        # generating the enum mapping
+        self.qt5 = None
+        self.qt6 = None
         self.modules_not_loaded = set()
-
-        # Unsure how to import these class types, so get them from objects
-        self.enum_type = type(self.Qt.QtCore.Qt.AlignmentFlag)
-        self.object_type = type(self.Qt.QtCore.Qt)
         self.verbosity = verbosity
 
         # The mapping of short to fully qualified enum names. Used to
@@ -62,50 +103,112 @@ class QtEnumConverter:
         # Module level view of all the enums also used to check for naming
         # conflicts where the short name maps to multiple long names.
         self.enum_module: dict[str, dict[str, list[str]]] = {}
+        # Just the enum value names like "Box"
+        self.enum_names: set[str] = set()
         # Files that were not fully checked or saved because of an error
         self.failed: set[Path] = set()
 
     def enums_for_class(self, cls):
         """Include enums for a specific class."""
+        # "PySide2.QtWidgets" -> "QtWidgets"
         module_name = cls.__module__.split(".")[-1]
+        qt6_module = getattr(self.qt6, module_name, None)
+        qt6_cls = getattr(qt6_module, cls.__name__, None)
+        if qt6_cls is None:
+            qt6_cls = self.moved_class(cls.__name__)
 
-        # Build a set of all enum classes on cls. These are the fully qualified
-        # enum objects containing each individual enum value.
-        enum_classes = set()
         for name in dir(cls):
             obj = getattr(cls, name)
-            if isinstance(obj, self.enum_type):
-                enum_classes.add(obj)
+            # The type of an enum value is its enum, accessible from cls. For
+            # `QTreeWidget.Box` it's `QFrame.Shape` -> "Shape".
+            enum_type = type(obj)
+            enum_name = enum_type.__name__
+            if getattr(cls, enum_name, None) is not enum_type:
+                continue
+            # Skip values that aren't enum members like `QSysInfo.WindowsVersion`
+            # which is the running Windows version `QSysInfo.WinVersion.WV_WINDOWS10`
+            if getattr(enum_type, name, None) != obj:
+                continue
+            qt6_name = self.qt6_name(qt6_cls, cls, enum_name, name, obj)
+            self.add_enum(module_name, cls.__name__, enum_name, name, qt6_name)
 
-        # Find all short name enums on the class and map them to the fully
-        # qualified enum name.
-        enum_classes = tuple(enum_classes)
-        for name in dir(cls):
-            obj = getattr(cls, name)
-            if isinstance(obj, enum_classes):
-                short_name = f"{cls.__name__}.{name}"
-                enum_name = str(obj).split(".", 3)[-1]
-                full_name = f"{cls.__name__}.{enum_name}"
-                self.enum_map[short_name] = full_name
-                self.enum_module.setdefault(module_name, {}).setdefault(
-                    short_name, []
-                ).append(full_name)
+    def moved_class(self, cls_name):
+        """Returns a class QT6_BINDING moved to another module or None.
+
+        For example `QtSvg.QGraphicsSvgItem` moved to `QtSvgWidgets`.
+        """
+        for source in self.qt5._misplaced_members[self.QT6_BINDING]:
+            # "QtSvgWidgets.QGraphicsSvgItem" -> "QtSvgWidgets", "QGraphicsSvgItem"
+            module_name, _, name = source.rpartition(".")
+            if name == cls_name:
+                module = importlib.import_module(f"{self.QT6_BINDING}.{module_name}")
+                return getattr(module, cls_name, None)
+        return None
+
+    def qt6_name(self, qt6_cls, cls, enum_name, name, value):
+        """Returns the name of value in qt6_cls, the QT6_BINDING version of cls.
+
+        This is name unless QT6_BINDING removed it, like the `Qt.MidButton`
+        alias of `Qt.MiddleButton`. Then it's the alias QT6_BINDING still has.
+        Only QT5_BINDING's values are compared to find aliases, Qt6 renumbered
+        some enums like `QLocale.Country`.
+        """
+        if qt6_cls is None:
+            # Unable to check if the enum exists
+            return name
+        qt6_enum = getattr(qt6_cls, enum_name, None)
+        if qt6_enum is None:
+            return name
+        if hasattr(qt6_enum, name):
+            return name
+        for alias in dir(cls):
+            obj = getattr(cls, alias, None)
+            if type(obj) is type(value) and obj == value and hasattr(qt6_enum, alias):
+                return alias
+        # Removed from QT6_BINDING, converting doesn't make it worse
+        return name
+
+    def add_enum(self, module_name, cls_name, enum_name, name, qt6_name=None):
+        """Record that `cls_name.name` should become `cls_name.enum_name.qt6_name`.
+
+        qt6_name defaults to name.
+        """
+        short_name = f"{cls_name}.{name}"
+        full_name = f"{cls_name}.{enum_name}.{qt6_name or name}"
+        self.enum_map[short_name] = full_name
+        self.enum_module.setdefault(module_name, {}).setdefault(short_name, []).append(
+            full_name
+        )
+        self.enum_names.add(name)
 
     def enums_for_module(self, module):
         """Include enums for all classes in this module."""
         for cls_name in dir(module):
             cls = getattr(module, cls_name)
-            if isinstance(cls, self.object_type):
+            if isinstance(cls, type):
                 self.enums_for_class(cls)
 
     def enums_for_qt_py(self):
-        """Include enums for common members of Qt.py."""
-        for module_name in self.Qt._common_members:
-            if not hasattr(self.Qt, module_name):
+        """Include enums for common members of Qt.py.
+
+        Requires QT5_BINDING and QT6_BINDING to be installed.
+        """
+        self.qt5 = qt_for_binding(self.QT5_BINDING)
+        self.qt6 = importlib.import_module(self.QT6_BINDING)
+
+        for module_name in self.qt5._common_members:
+            if not hasattr(self.qt5, module_name):
                 self.modules_not_loaded.add(module_name)
                 print(f"Module not loaded: {module_name}", file=sys.stderr)
                 continue
-            module = getattr(self.Qt, module_name)
+            try:
+                importlib.import_module(f"{self.QT6_BINDING}.{module_name}")
+            except ImportError:
+                print(
+                    f"{self.QT6_BINDING} module not loaded: {module_name}",
+                    file=sys.stderr,
+                )
+            module = getattr(self.qt5, module_name)
             self.enums_for_module(module)
 
     def read_file(self, filepath: Path, root: Path) -> tuple:
@@ -199,9 +302,9 @@ class QtEnumConverter:
             # Matches any enum value name after a "." like `self.Box`, but not
             # names that only start with one like `self.BoxLayout`. `QtCore.Signal`
             # and `QtCore.Slot` are not enums, but share their name with one.
-            # "QFrame.Shape.Box" -> "Box"
-            enums = {v.split(".")[-1] for v in self.enum_map.values()}
-            self.partial_enum = re.compile(rf"(?<!\bQtCore)\.({'|'.join(enums)})(?!\w)")
+            self.partial_enum = re.compile(
+                rf"(?<!\bQtCore)\.({'|'.join(self.enum_names)})(?!\w)"
+            )
 
         # Read the content
         content, _ = self.read_file(filepath, root)
@@ -384,7 +487,7 @@ def parse_args():
         "fully qualified enums used to convert. modules: shows that mapping "
         "including the module it belongs to. dups: shows enums in PySide6 that "
         "have duplicate names on the same class causing ambiguity with short "
-        "names. dups requires PySide6 and the others require PySide2 installed.",
+        "names. dups requires PySide6 and the others also require PySide2 installed.",
     )
 
     args = parser.parse_args()
@@ -436,12 +539,12 @@ if __name__ == "__main__":
     mapper.enums_for_qt_py()
 
     if args.show:
-        # Show the conversion information gathered from PySide2
+        # Show the conversion information gathered from PySide2 and PySide6
         if args.show == "map":
             mappings = mapper.enum_map
         else:
             mappings = mapper.enum_module  # type: ignore[assignment]
-        add_binding_info(mappings, mapper.Qt, mapper.modules_not_loaded)
+        add_binding_info(mappings, mapper.qt5, mapper.modules_not_loaded)
         print(json.dumps(mappings, indent=4, sort_keys=True))
     else:
         # Search .py files and update to fully qualified enum names
