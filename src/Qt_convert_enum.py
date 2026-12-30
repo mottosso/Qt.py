@@ -213,7 +213,12 @@ class QtEnumConverter:
         return changes
 
     def convert_all(self, directory: Path, dry_run: bool, partial: bool = False) -> int:
-        """Search and replace all enums."""
+        """Search and replace all enums. directory can also be a single file."""
+        if directory.is_file():
+            if partial:
+                return self.find_partials(directory, directory.parent)
+            return self.convert_enums_in_file(directory, directory.parent, dry_run)
+
         ignored = [directory / i for i in self.ignored]
         changes = 0
         # Using os.walk instead of pathlib's walk to support older python's
@@ -336,10 +341,20 @@ def parse_args():
         "regression.",
     )
     parser.add_argument(
-        "target", type=Path, nargs="?", help="Directory to process recursively"
+        "target",
+        type=Path,
+        nargs="?",
+        help="Python file or directory to process recursively",
     )
 
-    return parser.parse_args()
+    args = parser.parse_args()
+    if not args.show:
+        # Without this a wrong path passes `--check`
+        if args.target is None:
+            parser.error("target is required")
+        if not args.target.exists():
+            parser.error(f"target doesn't exist: {args.target}")
+    return args
 
 
 def add_binding_info(data, qt, modules_not_loaded=None):

@@ -211,3 +211,25 @@ def test_convert_similar_names():
     assert "1 enums changed." in proc.stdout
     code = (code_dir / "example.py").read_text()
     assert code == "QFrame_Box = QFrame.Shape.Box\n"
+
+
+def test_target():
+    """The target can be a file, it's an error if it doesn't exist."""
+    code_dir = TEMPDIR / "target"
+    code = "QFrame.Box\nself.Box\n"
+    write_code(code_dir, {"example.py": code, "other.py": code})
+    path = code_dir / "example.py"
+    proc = convert(path, "--partial")
+    assert "2 partial enums found." in proc.stdout, proc.stderr
+    proc = convert(path, "--write", "--check")
+    assert proc.returncode == 1, proc.stderr
+    assert "'example.py': Replace 'QFrame.Box'" in proc.stdout
+    assert path.read_text() == "QFrame.Shape.Box\nself.Box\n"
+    assert (code_dir / "other.py").read_text() == code
+
+    proc = convert(code_dir / "missing", "--check")
+    assert proc.returncode == 2
+    assert "target doesn't exist" in proc.stderr
+    proc = convert("--check")
+    assert proc.returncode == 2
+    assert "target is required" in proc.stderr
