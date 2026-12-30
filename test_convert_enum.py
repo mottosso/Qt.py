@@ -725,6 +725,153 @@ def test_convert_infer_import_location():
         assert result == f"{before}{new}{after}", name
 
 
+def test_convert_custom_module_imports():
+    """`--infer` uses the way a module not in Qt.py is already imported."""
+    enums_path = TEMPDIR / "qsci_imports.json"
+    enums_path.write_text(
+        json.dumps({"PyQt5.Qsci": {"QsciScintilla": {"EolMode": ["EolUnix"]}}})
+    )
+    # {import code: (base class, expected name of the module)}
+    imports = {
+        "import PyQt6.Qsci": ("PyQt6.Qsci.QsciScintilla", "PyQt6.Qsci"),
+        "import PyQt6.Qsci\nimport PyQt6.QtCore": (
+            "PyQt6.Qsci.QsciScintilla",
+            "PyQt6.Qsci",
+        ),
+        "import PyQt6.Qsci as Sci": ("Sci.QsciScintilla", "Sci"),
+        "from PyQt6 import Qsci as Sci": ("Sci.QsciScintilla", "Sci"),
+        # The name depends on the binding so this is reported but not converted
+        "try:\n    import PyQt6.Qsci\nexcept ImportError:\n    import PyQt5.Qsci": (
+            "PyQt6.Qsci.QsciScintilla",
+            None,
+        ),
+    }
+    code_dir = TEMPDIR / "custom_module_imports"
+    code = "{}\n\n\nclass Editor({}):\n    def method(self):\n        return {}\n"
+    files = {
+        f"file_{i}.py": code.format(text, base, "self.EolUnix")
+        for i, (text, (base, _)) in enumerate(imports.items())
+    }
+    write_code(code_dir, files)
+    proc = convert(code_dir, "--infer", "--write", "--enums", enums_path)
+    assert proc.returncode == 0, proc.stderr
+    assert "Add import" not in proc.stdout
+    assert "4 enums changed.\n1 enums need an import" in proc.stdout
+    for i, (text, (base, module)) in enumerate(imports.items()):
+        value = f"{module}.QsciScintilla.EolMode.EolUnix" if module else "self.EolUnix"
+        result = (code_dir / f"file_{i}.py").read_text()
+        assert result == code.format(text, base, value)
+
+
+def test_convert_custom_enums():
+    """Convert enums from modules not in Qt.py using `--enums`."""
+    enums_path = TEMPDIR / "qsci.json"
+    enums_path.write_text(
+        json.dumps({"PyQt5.Qsci": {"QsciScintilla": {"EolMode": ["EolUnix"]}}})
+    )
+    code_dir = TEMPDIR / "custom"
+    write_code(
+        code_dir,
+        {
+            "imported.py": """\
+                from PyQt5.Qsci import QsciScintilla
+
+
+                class Editor(QsciScintilla):
+                    def method(self):
+                        return self.EolUnix, QsciScintilla.EolUnix, self.Box
+                """,
+            "attribute.py": """\
+                from PyQt5 import Qsci
+
+
+                class Editor(Qsci.QsciScintilla):
+                    def method(self):
+                        return self.EolUnix
+                """,
+            "both.py": """\
+                try:
+                    from PyQt6 import Qsci
+                except ImportError:
+                    from PyQt5 import Qsci
+
+
+                class Editor(Qsci.QsciScintilla):
+                    def method(self):
+                        return self.EolUnix
+                """,
+            "no_import.py": """\
+                from studio.Qsci import Qsci
+
+
+                class Editor(QsciScintilla):
+                    def method(self):
+                        return self.EolUnix
+                """,
+        },
+    )
+
+    proc = convert(code_dir, "--infer", "--write", "--enums", enums_path)
+    assert proc.returncode == 0, proc.stderr
+    assert "5 enums changed." in proc.stdout
+    # QsciScintilla is already imported so no import is added. `self.Box` isn't
+    # a QsciScintilla enum so it's left alone.
+    assert (code_dir / "imported.py").read_text() == textwrap.dedent(
+        """\
+        from PyQt5.Qsci import QsciScintilla
+
+
+        class Editor(QsciScintilla):
+            def method(self):
+                return QsciScintilla.EolMode.EolUnix, QsciScintilla.EolMode.EolUnix, self.Box
+        """
+    )
+    # The module is already imported so no import is added
+    assert (code_dir / "attribute.py").read_text() == textwrap.dedent(
+        """\
+        from PyQt5 import Qsci
+
+
+        class Editor(Qsci.QsciScintilla):
+            def method(self):
+                return Qsci.QsciScintilla.EolMode.EolUnix
+        """
+    )
+    # Even if it's from another binding than the enums json
+    assert (code_dir / "both.py").read_text() == textwrap.dedent(
+        """\
+        try:
+            from PyQt6 import Qsci
+        except ImportError:
+            from PyQt5 import Qsci
+
+
+        class Editor(Qsci.QsciScintilla):
+            def method(self):
+                return Qsci.QsciScintilla.EolMode.EolUnix
+        """
+    )
+    # Otherwise the module's import path is used to import the class. This `Qsci`
+    # is a class with the same name as its module, not the Qsci module.
+    assert (code_dir / "no_import.py").read_text() == textwrap.dedent(
+        """\
+        from studio.Qsci import Qsci
+        from PyQt5.Qsci import QsciScintilla
+
+
+        class Editor(QsciScintilla):
+            def method(self):
+                return QsciScintilla.EolMode.EolUnix
+        """
+    )
+
+    # Without --enums the custom enums are not converted
+    assert "QsciScintilla.EolUnix" not in show("map")
+    proc = convert("--show", "map", "--enums", enums_path)
+    data = json.loads(proc.stdout)
+    assert data["QsciScintilla.EolUnix"] == "QsciScintilla.EolMode.EolUnix"
+
+
 def test_convert_infer():
     """Test using astroid to convert enums accessed from instances."""
     code_dir = TEMPDIR / "infer"

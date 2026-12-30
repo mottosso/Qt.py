@@ -37,6 +37,12 @@ reported but not converted. Requires `pip install Qt.py[convert]`.
 Use `--show map` to print every short enum and the fully qualified enum it is
 converted to.
 
+Add `--enums PATH` to also convert enums from modules not in Qt.py, like
+QScintilla's `QsciScintilla.EolUnix`. The json uses the ENUM_DATA format:
+    {"PyQt5.Qsci": {"QsciScintilla": {"EolMode": ["EolMac", "EolUnix"]}}}
+Use the module's import path, `--infer` uses it to add any imports needed. If the
+module is already imported that is used instead, even from another binding.
+
 How the enum mapping is generated
 ---------------------------------
 The short enums are found by inspecting every class in Qt.py's common members
@@ -477,6 +483,12 @@ class QtEnumConverter:
                         qt6_name = value if sep else None
                         self.add_enum(module_name, cls_name, enum_name, name, qt6_name)
 
+    def load_enum_files(self, paths):
+        """Include enums from json files in the `--generate` format."""
+        for path in paths or []:
+            with path.open(encoding="utf-8") as f:
+                self.load_enums(json.load(f))
+
     def enum_data(self) -> dict:
         """Returns the enums as {module: {class: {enum: [names]}}} for load_enums.
 
@@ -821,7 +833,21 @@ class QtEnumConverter:
 
             # Use the names already accessible to this code if possible,
             # otherwise import the names required by the replacement.
+            imported = set()
+            if "." in module_name:
+                imported = self._imported_module_names(node, module_name)
             if self._is_name_defined(node, cls_name):
+                rep = full_name
+            elif len(imported) > 1:
+                # Different names depending on the binding
+                self.report_import(relative_path, node.lineno, search, full_name)
+                continue
+            elif imported:
+                # "PyQt5.Qsci" -> "Qsci.QsciScintilla.EolMode.EolUnix"
+                rep = f"{imported.pop()}.{full_name}"
+            elif "." in module_name:
+                # `--enums` modules not in Qt.py use their import path like "PyQt5.Qsci"
+                needed_imports.setdefault(module_name, set()).add(cls_name)
                 rep = full_name
             elif self._is_name_defined(node, module_name):
                 rep = f"{module_name}.{full_name}"
@@ -942,6 +968,36 @@ class QtEnumConverter:
 
         _, assignments = node.scope().scope_lookup(node, name)
         return [a for a in assignments if not is_type_checking(a)]
+
+    @classmethod
+    def _imported_module_names(cls, node, module_path: str) -> set:
+        """Returns the names node can use to access a module that is imported.
+
+        The package is ignored, so for "PyQt5.Qsci" this is "Qsci" for both
+        `from PyQt5 import Qsci` and `from PyQt6 import Qsci`, and "PyQt6.Qsci" for
+        `import PyQt6.Qsci`. Has more than one name if the imports are different.
+        """
+        module_name = module_path.rpartition(".")[2]
+        ret = set()
+        for imp in node.root().nodes_of_class((nodes.Import, nodes.ImportFrom)):
+            for name, alias in imp.names:
+                if isinstance(imp, nodes.ImportFrom):
+                    # `from studio.Editor import Editor` is a class not the module
+                    if name != module_name or imp.modname.split(".")[-1] == name:
+                        continue
+                elif "." not in name or name.rpartition(".")[2] != module_name:
+                    continue
+                access = alias or name
+                # `import PyQt6.Qsci` defines "PyQt6"
+                assignments = cls._runtime_assignments(node, access.split(".")[0])
+                if isinstance(imp, nodes.Import) and not alias:
+                    # Other `import PyQt6.QtCore` also define "PyQt6"
+                    found = any(isinstance(a, nodes.Import) for a in assignments)
+                else:
+                    found = imp in assignments
+                if found:
+                    ret.add(access)
+        return ret
 
     def find_partials(self, filepath: Path, root: Path) -> int:
         """Find and report potential partial Enum uses
@@ -1149,6 +1205,14 @@ def parse_args():
         help="Also use astroid's type inference to convert enums accessed from "
         "instances or subclasses of Qt classes like `self.Box`, adding any "
         "imports required. Requires astroid to be installed.",
+    )
+    search.add_argument(
+        "--enums",
+        type=Path,
+        action="append",
+        metavar="PATH",
+        help="Also convert the enums in this json file, in the same format as "
+        "--generate. Use this for modules not in Qt.py. Can be used more than once.",
     )
 
     mapping = parser.add_argument_group(
@@ -2119,6 +2183,7 @@ if __name__ == "__main__":
     elif args.show:
         # Show the baked conversion information
         mapper.load_enums()
+        mapper.load_enum_files(args.enums)
         if args.show == "map":
             mappings = mapper.enum_map
         else:
@@ -2133,6 +2198,7 @@ if __name__ == "__main__":
     else:
         # Search .py files and update to fully qualified enum names
         mapper.load_enums()
+        mapper.load_enum_files(args.enums)
         changes = mapper.convert_all(
             args.target, dry_run=not args.write, partial=args.partial
         )
