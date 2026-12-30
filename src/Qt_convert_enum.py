@@ -148,7 +148,7 @@ class QtEnumConverter:
             # In the situation above, k is found in 'qt.Qt.WindowType.Window' such
             # that a replacement will take place there, messing up the code! By
             # surrounding k with bounds in the regex pattern, this won't happen.
-            p = re.compile(rf"\b{k}\b")
+            p = re.compile(rf"\b{re.escape(k)}\b")
 
             # Substitute all occurrences of k (key) in 'content' with v (value). The
             # 'subn()' method returns a tuple (new_string, number_of_subs_made).
@@ -180,6 +180,9 @@ class QtEnumConverter:
             self.enums_for_qt_py()
 
         if not self.partial_enum:
+            # Matches any enum value name after a "." like `self.Box`, but not
+            # names that only start with one like `self.BoxLayout`.
+            # "QFrame.Shape.Box" -> "Box", building r"\.(Box|...)(?!\w)"
             enums = {v.split(".")[-1] for v in self.enum_map.values()}
             self.partial_enum = re.compile(rf"\.({'|'.join(enums)})(?!\w)")
 

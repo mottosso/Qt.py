@@ -201,3 +201,13 @@ def test_convert_encoding():
     proc = convert(code_dir, "--partial")
     assert proc.returncode == 0, proc.stderr
     assert "Failed to read invalid.py" in proc.stderr
+
+
+def test_convert_similar_names():
+    """The "." in an enum name only matches a "."."""
+    code_dir = TEMPDIR / "similar_names"
+    write_code(code_dir, {"example.py": "QFrame_Box = QFrame.Box\n"})
+    proc = convert(code_dir, "--write")
+    assert "1 enums changed." in proc.stdout
+    code = (code_dir / "example.py").read_text()
+    assert code == "QFrame_Box = QFrame.Shape.Box\n"
