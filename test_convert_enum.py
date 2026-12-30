@@ -228,7 +228,7 @@ def test_virtual_environment():
 
 
 def test_target():
-    """The target can be a file, it's an error if it doesn't exist."""
+    """The target can be a file, invalid arguments are an error."""
     code_dir = TEMPDIR / "target"
     code = "QFrame.Box\nself.Box\n"
     write_code(code_dir, {"example.py": code, "other.py": code})
@@ -247,3 +247,7 @@ def test_target():
     proc = convert("--check")
     assert proc.returncode == 2
     assert "target is required" in proc.stderr
+
+    proc = convert(path, "--partial", "--write")
+    assert proc.returncode == 2
+    assert "can't be used with --write" in proc.stderr

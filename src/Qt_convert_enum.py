@@ -336,9 +336,10 @@ def parse_args():
     actions.add_argument(
         "--partial",
         action="store_true",
-        help="Report any potential enum uses that can not be automatically fixed. "
-        "This can happen if the code accesses enums from the instance instead of "
-        "directly from the class name.",
+        help="Only report potential enum uses that can not be automatically fixed, "
+        "nothing is converted. This can happen if the code accesses enums from the "
+        "instance instead of directly from the class name. Can't be used with "
+        "--write.",
     )
 
     search = parser.add_argument_group(
@@ -373,6 +374,8 @@ def parse_args():
             parser.error("target is required")
         if not args.target.exists():
             parser.error(f"target doesn't exist: {args.target}")
+    if args.partial and args.write:
+        parser.error("--partial only reports enums, it can't be used with --write")
     return args
 
 

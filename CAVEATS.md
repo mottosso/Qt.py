@@ -286,5 +286,5 @@ code to the number of enums that require changing. A return code of zero indicat
 that no enum changes are required. This check can only find and fix code that
 is directly using enums on Qt class names. If you used `self.EnumName` or other
 methods of accessing the enum objects the `--partial` check may find them. This is
-unable to automatically fix your code but shows you possible code that you will
-need to manually fix.
+unable to automatically fix your code, so it can't be used with `--write`, but shows
+you possible code that you will need to manually fix.
