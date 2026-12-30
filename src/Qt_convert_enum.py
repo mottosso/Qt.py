@@ -292,36 +292,15 @@ class DuplicateEnums:
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        "Convert Qt5 enums to fully qualified enums for Qt6 compliance."
+        description="Convert Qt5 enums to fully qualified enums for Qt6 compliance. "
+        "Without other options this only reports the enums that require changes."
     )
     parser.add_argument(
-        "-w",
-        "--write",
-        action="store_true",
-        help="Write changes to the files. This does not create backups",
-    )
-    parser.add_argument(
-        "--ignored",
-        default=QtEnumConverter.DEFAULT_IGNORED,
-        help="A comma separated list of relative file paths to ignore. Virtual "
-        "environments containing a pyvenv.cfg file are always ignored. "
-        f"Defaults to: {QtEnumConverter.DEFAULT_IGNORED}",
-    )
-    parser.add_argument(
-        "--show",
-        choices=["map", "modules", "dups"],
-        help="Print enum mappings as json. map: shows the mapping of short to "
-        "fully qualified enums used to convert. modules: shows that mapping "
-        "including the module it belongs to. dups: shows enums in PySide6 that "
-        "have duplicate names on the same class causing ambiguity with short "
-        "names. dups requires PySide6 and the others require PySide2 installed.",
-    )
-    parser.add_argument(
-        "--partial",
-        action="store_true",
-        help="Report any potential enum uses that can not be automatically fixed. "
-        "This can happen if the code accesses enums from the instance instead of "
-        "directly from the class name.",
+        "target",
+        type=Path,
+        nargs="?",
+        help="Python file or directory to process recursively. Required unless "
+        "using --show.",
     )
     parser.add_argument(
         "-v",
@@ -337,18 +316,54 @@ def parse_args():
         default=0,
         help="Decrease the verbosity of the output.",
     )
-    parser.add_argument(
+
+    actions = parser.add_argument_group(
+        "actions", "What to do with the enums found in target."
+    )
+    actions.add_argument(
+        "-w",
+        "--write",
+        action="store_true",
+        help="Write changes to the files. This does not create backups.",
+    )
+    actions.add_argument(
         "--check",
         action="store_true",
         help="The Return Code becomes the number of enums that were/require "
         "changing. Can be used with --write. Use this to check for enum use "
         "regression.",
     )
-    parser.add_argument(
-        "target",
-        type=Path,
-        nargs="?",
-        help="Python file or directory to process recursively",
+    actions.add_argument(
+        "--partial",
+        action="store_true",
+        help="Report any potential enum uses that can not be automatically fixed. "
+        "This can happen if the code accesses enums from the instance instead of "
+        "directly from the class name.",
+    )
+
+    search = parser.add_argument_group(
+        "search options", "Control which enums are found in target."
+    )
+    search.add_argument(
+        "--ignored",
+        default=QtEnumConverter.DEFAULT_IGNORED,
+        help="A comma separated list of relative file paths to ignore. Virtual "
+        "environments containing a pyvenv.cfg file are always ignored. "
+        f"Defaults to: {QtEnumConverter.DEFAULT_IGNORED}",
+    )
+
+    mapping = parser.add_argument_group(
+        "enum mapping",
+        "Show the enums that can be converted. These don't use target.",
+    )
+    mapping.add_argument(
+        "--show",
+        choices=["map", "modules", "dups"],
+        help="Print enum mappings as json. map: shows the mapping of short to "
+        "fully qualified enums used to convert. modules: shows that mapping "
+        "including the module it belongs to. dups: shows enums in PySide6 that "
+        "have duplicate names on the same class causing ambiguity with short "
+        "names. dups requires PySide6 and the others require PySide2 installed.",
     )
 
     args = parser.parse_args()
