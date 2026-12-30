@@ -309,12 +309,15 @@ can't be read using their encoding are reported and not changed.
 
 To actually update the code add `--write` flag. This updates existing files and
 does not make backups of the existing files, so make sure to do that first. The
-return code is 1 if any files could not be read or saved.
+return code is 1 if any files could not be read, parsed or saved.
 
 To check for enum use regression you can add `--check`. The return code is 1 if any
-enums require changing, or if any files could not be read. A return code of
+enums require changing, or if any files could not be read or parsed. A return code of
 zero indicates that no enum changes are required. This check can only find and fix
 code that is directly using enums on Qt class names. If you used `self.EnumName` or other
 methods of accessing the enum objects the `--partial` check may find them. This is
 unable to automatically fix your code, so it can't be used with `--write`, but shows
 you possible code that you will need to manually fix.
+
+Enums in comments and strings are also converted. Add `--code-only` to skip them.
+f-strings are not skipped because they can contain code.

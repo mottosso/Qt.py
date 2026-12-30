@@ -323,6 +323,57 @@ def test_convert_pyqt6_missing():
     assert proc.stdout == "0 enums require changes.\n"
 
 
+def test_convert_code_only():
+    """`--code-only` skips enums in comments and strings."""
+    code_dir = TEMPDIR / "code_only"
+    path = code_dir / "example.py"
+    code_dir.mkdir()
+    # Uses a byte order mark, non-ascii text and "\\r\\n" to check the text location
+    code = textwrap.dedent(
+        """\
+        \ufeff"é QFrame.Box"; print("é", QFrame.Box)  # é QFrame.Box, Qt.MPenStyle
+        '\'\'
+        QFrame.Box and QPrinter.A4 é
+        '\'\'
+        print(rb"QFrame.Box", QPrinter.A4, "QPrinter.A4", Qt.MPenStyle)
+        print(f"{QFrame.Box}", self.Box)  # self.Box
+        """
+    ).replace("\n", "\r\n")
+    path.write_bytes(code.encode("utf-8"))
+
+    # By default everything is converted
+    proc = convert(code_dir)
+    assert "'QFrame.Box' => 'QFrame.Shape.Box' (6)" in proc.stdout
+    assert proc.stdout.count("'QPrinter.A4' has no Qt6 equivalent") == 3
+    assert proc.stdout.count("Warning:") == 2
+
+    # Line 3 only has enums inside a string
+    proc = convert(code_dir, "--partial")
+    assert re.findall(r"line:(\d+)", proc.stdout) == ["1", "3", "5", "6"]
+    proc = convert(code_dir, "--partial", "--code-only")
+    assert re.findall(r"line:(\d+)", proc.stdout) == ["1", "5", "6"]
+
+    proc = convert(code_dir, "--code-only", "--write", "--check")
+    assert proc.returncode == 1, proc.stderr
+    assert "'QFrame.Box' => 'QFrame.Shape.Box' (2)" in proc.stdout
+    assert proc.stdout.count("has no Qt6 equivalent, fix") == 1
+    assert "'example.py':5: 'QPrinter.A4' has no Qt6 equivalent" in proc.stdout
+    assert proc.stdout.count("Warning:") == 1
+    assert "'example.py':5: Warning: 'Qt.PenStyle.MPenStyle'" in proc.stdout
+    check = code.replace('"é", QFrame.Box', '"é", QFrame.Shape.Box')
+    check = check.replace("{QFrame.Box}", "{QFrame.Shape.Box}")
+    check = check.replace("Qt.MPenStyle)", "Qt.PenStyle.MPenStyle)")
+    assert path.read_bytes().decode("utf-8") == check
+
+    # Files that can't be parsed are reported and not changed
+    code = "print(QFrame.Box"
+    path.write_text(code)
+    proc = convert(code_dir, "--code-only", "--write")
+    assert "Failed to parse example.py" in proc.stderr
+    assert "0 enums changed." in proc.stdout
+    assert path.read_text() == code
+
+
 def test_convert_from_python():
     """QtEnumConverter can be used without calling load_enums."""
     path = TEMPDIR / "from_python.py"
@@ -368,13 +419,17 @@ def test_convert_encoding():
 def test_check_failed_files():
     """`--check` doesn't pass if a file couldn't be checked."""
     code_dir = TEMPDIR / "failed_files"
-    code_dir.mkdir()
+    write_code(code_dir, {"syntax.py": "x = (\n"})
     (code_dir / "encoding.py").write_bytes(b"x = '\xe9'\n")
     summary = "files failed and may still have short enums."
-    for args in ([], ["--partial"]):
+    for args, count in (
+        ([], 1),
+        (["--partial"], 1),
+        (["--code-only"], 2),
+    ):
         proc = convert(code_dir, "--check", *args)
         assert proc.returncode == 1, (args, proc.stderr)
-        assert f"1 {summary}" in proc.stdout
+        assert f"{count} {summary}" in proc.stdout
 
 
 def test_write_read_only():

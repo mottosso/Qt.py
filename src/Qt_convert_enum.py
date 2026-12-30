@@ -25,6 +25,9 @@ shown for these when they are converted, see PYQT6_MISSING.
 Only enums accessed from a Qt class name like `QFrame.Box` are converted. Add
 `--partial` to report other possible uses like `self.Box` that need fixing.
 
+Comments and strings are also converted. Add `--code-only` to skip them. f-strings
+are not skipped as they can contain code.
+
 Use `--show map` to print every short enum and the fully qualified enum it is
 converted to.
 
@@ -148,6 +151,40 @@ PYQT6_MISSING = {
 }
 
 
+def split_code(content: str) -> list:
+    """Split python code into a list of `(text, is_code)`.
+
+    is_code is False for comments and strings. f-strings are treated as code as
+    they can contain it, and python can't tokenize their contents before 3.12.
+    Joining each text returns the original content.
+
+    Raises tokenize.TokenError or SyntaxError if content isn't valid python.
+    """
+    # Only split on "\n", str.splitlines also splits on characters like "\x0c"
+    lines = re.findall(r"[^\n]*\n|[^\n]+$", content)
+    # The index in content that each line starts at
+    line_starts = [0]
+    for line in lines:
+        line_starts.append(line_starts[-1] + len(line))
+
+    ret = []
+    end = 0
+    line_iter = iter(lines)
+    for token in tokenize.generate_tokens(lambda: next(line_iter, "")):
+        if token.type == tokenize.STRING:
+            # The prefix is the text before the quote: `rb"text"` -> "rb"
+            if "f" in re.split("['\"]", token.string)[0].lower():
+                continue
+        elif token.type != tokenize.COMMENT:
+            continue
+        token_start = line_starts[token.start[0] - 1] + token.start[1]
+        ret.append((content[end:token_start], True))
+        end = line_starts[token.end[0] - 1] + token.end[1]
+        ret.append((content[token_start:end], False))
+    ret.append((content[end:], True))
+    return ret
+
+
 def qt_for_binding(binding):
     """Import Qt module with the requested binding."""
     os.environ["QT_PREFERRED_BINDING"] = binding
@@ -170,8 +207,10 @@ class QtEnumConverter:
     # The Qt binding the converted enum names must exist in
     QT6_BINDING = "PySide6"
 
-    def __init__(self, verbosity=0, ignored: str = DEFAULT_IGNORED):
+    def __init__(self, verbosity=0, ignored: str = DEFAULT_IGNORED, code_only=False):
         self.ignored = ignored.split(",")
+        # Skip enums in comments and strings
+        self.code_only = code_only
         # Qt.py using QT5_BINDING and the QT6_BINDING package, only imported when
         # generating the enum mapping
         self.qt5 = None
@@ -404,6 +443,21 @@ class QtEnumConverter:
             data["MODULES_NOT_LOADED"] = sorted(self.modules_not_loaded)
         return data
 
+    def split_content(self, content: str, relative_path: Path) -> list:
+        """Split content into a list of `(text, is_code)`, see split_code.
+
+        Everything is code unless code_only is enabled. If the file can't be
+        tokenized none of it is.
+        """
+        if not self.code_only:
+            return [(content, True)]
+        try:
+            return split_code(content)
+        except (tokenize.TokenError, SyntaxError) as error:
+            self.failed.add(relative_path)
+            print(f"Failed to parse {relative_path}: {error}", file=sys.stderr)
+            return [(content, False)]
+
     def read_file(self, filepath: Path, root: Path) -> tuple:
         """Returns the content of a python file and its encoding.
 
@@ -435,6 +489,7 @@ class QtEnumConverter:
             return 0
 
         relative_path = filepath.relative_to(root)
+        sections = self.split_content(content, relative_path)
         changes = 0
         # Every `Class.name` in the file. Searching the file for each of the keys in
         # 'self.enum_map' is much slower.
@@ -460,25 +515,31 @@ class QtEnumConverter:
             if k in self.no_qt6 or self.is_pyqt6_missing(v):
                 # Conversions don't add or remove lines so these line numbers
                 # match the original file
-                for match in p.finditer(content):
-                    lineno = content.count("\n", 0, match.start()) + 1
-                    if k in self.no_qt6:
-                        self.report_no_qt6(relative_path, lineno, k)
-                    else:
-                        self.warn_pyqt6(relative_path, lineno, v)
+                lineno = 1
+                for text, is_code in sections:
+                    for match in p.finditer(text) if is_code else ():
+                        match_lineno = lineno + text.count("\n", 0, match.start())
+                        if k in self.no_qt6:
+                            self.report_no_qt6(relative_path, match_lineno, k)
+                        else:
+                            self.warn_pyqt6(relative_path, match_lineno, v)
+                    lineno += text.count("\n")
             if k in self.no_qt6:
                 continue
 
-            # Substitute all occurrences of k (key) in 'content' with v (value). The
+            # Substitute all occurrences of k (key) in the code with v (value). The
             # 'subn()' method returns a tuple (new_string, number_of_subs_made).
-            new_content, n = p.subn(v, content)
+            n = 0
+            for i, (text, is_code) in enumerate(sections):
+                if is_code:
+                    text, count = p.subn(v, text)
+                    sections[i] = (text, is_code)
+                    n += count
             if n == 0:
-                assert new_content == content
                 continue
-            assert new_content != content
             q = "'"
             print(f"{q}{relative_path}{q}: Replace {q}{k}{q} => {q}{v}{q} ({n})")
-            content = new_content
+            content = "".join(text for text, _ in sections)
             # Record the number of enums updated in this file
             changes += n
 
@@ -540,11 +601,18 @@ class QtEnumConverter:
 
         changes = 0
         relative = filepath.relative_to(root)
-        for ln, line in enumerate(content.split("\n")):
+        # Remove skipped text but keep its newlines so line numbers match content
+        code = "".join(
+            text if is_code else "\n" * text.count("\n")
+            for text, is_code in self.split_content(content, relative)
+        )
+        for ln, (line, code_line) in enumerate(
+            zip(content.split("\n"), code.split("\n"))
+        ):
             # Removing the full names below is slow, skip lines that can't match
-            if not self.partial_enum.search(line):
+            if not self.partial_enum.search(code_line):
                 continue
-            clean_line = line.rstrip()
+            clean_line = code_line.rstrip()
             matches = set()
             for v in self.enum_map.values():
                 clean_line = clean_line.replace(v, "")
@@ -705,6 +773,12 @@ def parse_args():
         help="A comma separated list of relative file paths to ignore. Virtual "
         "environments containing a pyvenv.cfg file are always ignored. "
         f"Defaults to: {QtEnumConverter.DEFAULT_IGNORED}",
+    )
+    search.add_argument(
+        "--code-only",
+        action="store_true",
+        help="Skip enums in comments and strings. f-strings are not skipped as "
+        "they can contain code. Files that aren't valid python are skipped.",
     )
 
     mapping = parser.add_argument_group(
@@ -1651,7 +1725,9 @@ if __name__ == "__main__":
         print(json.dumps(dups, indent=4, sort_keys=True))
         sys.exit()
 
-    mapper = QtEnumConverter(verbosity=args.verbosity, ignored=args.ignored)
+    mapper = QtEnumConverter(
+        verbosity=args.verbosity, ignored=args.ignored, code_only=args.code_only
+    )
     if args.generate:
         mapper.enums_for_qt_py()
         args.generate.parent.mkdir(parents=True, exist_ok=True)
