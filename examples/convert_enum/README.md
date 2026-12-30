@@ -11,6 +11,7 @@ These files show what [`Qt_convert_enum.py`](/src/Qt_convert_enum.py) can and ca
 | [`failed_file.py`](failed_file.py) | A file that can't be read, so it's reported and makes `--check` fail
 | [`limitations.py`](limitations.py) | Enums that are missed or incorrectly converted
 | [`unknown_import.py`](unknown_import.py) | `--infer` reporting an enum because it's not clear what to import
+| [`main.py`](main.py) | Tests that the converted examples work, run by tox for each Qt binding
 
 <br>
 
