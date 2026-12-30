@@ -30,8 +30,9 @@ are not skipped as they can contain code.
 
 Add the `--infer` argument to also use astroid's type inference to convert
 enums accessed from instances or subclasses of Qt classes, for example
-`self.Box` inside a `QFrame` subclass becomes `QFrame.Shape.Box`. Enums that
-need a new import are not converted. Requires `pip install Qt.py[convert]`.
+`self.Box` inside a `QFrame` subclass becomes `QFrame.Shape.Box`. Any imports
+needed by the replacement are added. If it's not clear what to import, the enum is
+reported but not converted. Requires `pip install Qt.py[convert]`.
 
 Use `--show map` to print every short enum and the fully qualified enum it is
 converted to.
@@ -167,7 +168,8 @@ PYQT6_MISSING = {
 class Replacement:
     """A single line text replacement in python code.
 
-    Columns are utf-8 byte offsets to match the `col_offset` of ast nodes.
+    Columns are utf-8 byte offsets to match the `col_offset` of ast nodes. Use
+    the same start and end column with an empty search to insert text.
     """
 
     lineno: int
@@ -217,12 +219,17 @@ def apply_replacements(content: str, replacements: list) -> str:
     # Each line keeps its "\n", the last line may not have one: "a\nb" -> ["a\n", "b"]
     lines = re.findall(r"[^\n]*\n|[^\n]+$", content)
     # Apply from the end of the file so the location of the remaining
-    # replacements are not changed.
+    # replacements are not changed. On the same column replace before insert.
     replacements = sorted(
-        replacements, key=lambda r: (r.lineno, r.start_col), reverse=True
+        replacements, key=lambda r: (r.lineno, r.start_col, r.end_col), reverse=True
     )
     for rep in replacements:
         index = rep.lineno - 1
+        if index >= len(lines):
+            # Inserting text after the end of the file
+            if lines and not lines[-1].endswith("\n"):
+                lines[-1] += "\n"
+            lines.extend([""] * (index - len(lines) + 1))
         line = lines[index].encode("utf-8")
         found = line[rep.start_col : rep.end_col].decode("utf-8")
         if found != rep.search:
@@ -284,8 +291,8 @@ class QtEnumConverter:
         # Module level view of all the enums also used to check for naming
         # conflicts where the short name maps to multiple long names.
         self.enum_module: dict[str, dict[str, list[str]]] = {}
-        # Maps each short enum name to the Qt module it belongs to. Used
-        # when inferring enums.
+        # Maps each short enum name to the Qt module it belongs to. Used to
+        # add imports when inferring enums.
         self.enum_module_names: dict[str, str] = {}
         # Just the enum value names, used to quickly skip unrelated attributes.
         self.enum_names: set[str] = set()
@@ -296,6 +303,8 @@ class QtEnumConverter:
         self.no_qt6: dict[str, str] = {}
         # The number of uses of no_qt6 enums found when converting files
         self.manual_fixes = 0
+        # The number of enums not converted because it's unknown what to import
+        self.import_fixes = 0
         # Files that were not fully checked or saved because of an error
         self.failed: set[Path] = set()
         # The number of enums converted to names in PYQT6_MISSING
@@ -639,6 +648,15 @@ class QtEnumConverter:
             msg = f"{msg}: use {suggestion}"
         print(f"{q}{relative_path}{q}:{lineno}: {msg}")
 
+    def report_import(
+        self, relative_path: Path, lineno: int, search: str, full_name: str
+    ):
+        """Report an enum not converted because it's unknown what to import."""
+        self.import_fixes += 1
+        q = "'"
+        msg = f"{q}{search}{q} => {q}{full_name}{q} needs an import, fix manually"
+        print(f"{q}{relative_path}{q}:{lineno}: {msg}")
+
     @staticmethod
     def is_pyqt6_missing(full_name: str) -> bool:
         """Returns if a name like "Qt.PenStyle.MPenStyle" is in PYQT6_MISSING."""
@@ -698,7 +716,7 @@ class QtEnumConverter:
 
     def infer_enums_in_content(self, content: str, filepath: Path, root: Path):
         """Use astroid inference to convert enums accessed from Qt instances
-        or subclasses of Qt classes. Enums that need a new import are skipped.
+        or subclasses of Qt classes. Adds any imports required by the change.
 
         Returns the updated content and the number of enums converted.
         """
@@ -733,9 +751,23 @@ class QtEnumConverter:
                 return None
             return code.decode("utf-8")
 
+        # Prefer `from Qt.QtWidgets import QFrame` style imports unless only
+        # `from Qt import QtWidgets` style imports are used.
+        qt_package = self._qt_package(module)
+        qt_imports = [
+            node
+            for node in module.body
+            if isinstance(node, nodes.ImportFrom)
+            and f"{self._import_path(node)}.".startswith(f"{qt_package}.")
+        ]
+        from_qt = bool(qt_imports) and all(
+            self._import_path(n) == qt_package for n in qt_imports
+        )
+
         replacements = []
         # The location of each replacement
         replaced = set()
+        needed_imports: dict[str, set[str]] = {}
         q = "'"
         for node in module.nodes_of_class(nodes.Attribute):
             if node.attrname not in self.enum_names:
@@ -787,14 +819,22 @@ class QtEnumConverter:
             # "QFrame.Shape.Box" -> "QFrame"
             cls_name = full_name.split(".")[0]
 
-            # Use the names already accessible to this code
+            # Use the names already accessible to this code if possible,
+            # otherwise import the names required by the replacement.
             if self._is_name_defined(node, cls_name):
                 rep = full_name
             elif self._is_name_defined(node, module_name):
                 rep = f"{module_name}.{full_name}"
-            else:
-                # This needs a new import, left for the --partial check
+            elif qt_package is None:
+                self.report_import(relative_path, node.lineno, search, full_name)
                 continue
+            elif from_qt:
+                needed_imports.setdefault(qt_package, set()).add(module_name)
+                rep = f"{module_name}.{full_name}"
+            else:
+                modname = f"{qt_package}.{module_name}"
+                needed_imports.setdefault(modname, set()).add(cls_name)
+                rep = full_name
 
             if search == rep:
                 continue
@@ -810,7 +850,67 @@ class QtEnumConverter:
                 )
             )
 
-        return apply_replacements(content, replacements), len(replacements)
+        # Add new imports after the last Qt import, falling back to the last
+        # import, then the docstring, then any comments at the top of the file.
+        # Imports after the first replacement are ignored, it may need the new one.
+        first = min((r.lineno for r in replacements), default=0)
+        imports = [
+            n
+            for n in module.body
+            if isinstance(n, (nodes.Import, nodes.ImportFrom)) and n.end_lineno < first
+        ]
+        qt_imports = [n for n in qt_imports if n in imports]
+        anchor = (qt_imports or imports or [module.doc_node])[-1]
+        if anchor:
+            lineno = anchor.end_lineno + 1
+        else:
+            # Python only finds "#!" and coding comments on the first lines
+            header = re.match(r"(?:[^\S\n]*(?:#[^\n]*)?\n)*", content)
+            lineno = header.group().count("\n") + 1
+        nl = "\r\n" if "\r\n" in content else "\n"
+        for modname, names in sorted(needed_imports.items()):
+            text = f"from {modname} import {', '.join(sorted(names))}"
+            replacements.append(Replacement(lineno, 0, 0, "", f"{text}{nl}"))
+            print(f"{q}{relative_path}{q}: Add import {q}{text}{q}")
+
+        if not replacements:
+            return content, 0
+        # Count enum replacements, import insertions have an empty search
+        changes = len([r for r in replacements if r.search])
+        return apply_replacements(content, replacements), changes
+
+    @staticmethod
+    def _import_path(node) -> str:
+        """Returns the module of an ImportFrom node including any leading dots."""
+        return "." * (node.level or 0) + node.modname
+
+    @classmethod
+    def _qt_package(cls, module) -> Optional[str]:
+        """Returns the path module imports Qt.py from, like "studio.vendor.Qt".
+
+        Defaults to "Qt". Returns None if it's imported from more than one path or
+        the code only uses something else, like importing PySide6 directly.
+        """
+        packages = set()
+        other = False
+        for node in module.nodes_of_class((nodes.Import, nodes.ImportFrom)):
+            if isinstance(node, nodes.ImportFrom):
+                paths = [cls._import_path(node)]
+            else:
+                paths = [name for name, _ in node.names]
+            for path in paths:
+                # "studio.vendor.Qt.QtCore" -> "studio.vendor.Qt"
+                match = re.fullmatch(r"(\.*(?:\w+\.)*Qt)(?:\.\w+)?", path)
+                if re.match(r"(PySide|PyQt)\d", path):
+                    other = True
+                elif match:
+                    packages.add(match.group(1))
+                elif isinstance(node, nodes.ImportFrom):
+                    # `from studio.vendor import Qt` could be Qt.py or QtCore.Qt
+                    other = other or any(name == "Qt" for name, _ in node.names)
+        if packages:
+            return packages.pop() if len(packages) == 1 else None
+        return None if other else "Qt"
 
     @staticmethod
     def _is_name_defined(node, name: str) -> bool:
@@ -1047,8 +1147,8 @@ def parse_args():
         "--infer",
         action="store_true",
         help="Also use astroid's type inference to convert enums accessed from "
-        "instances or subclasses of Qt classes like `self.Box`. Requires astroid "
-        "to be installed.",
+        "instances or subclasses of Qt classes like `self.Box`, adding any "
+        "imports required. Requires astroid to be installed.",
     )
 
     mapping = parser.add_argument_group(
@@ -2049,6 +2149,8 @@ if __name__ == "__main__":
                 f"{mapper.manual_fixes} enums have no Qt6 equivalent and need to be "
                 "fixed manually."
             )
+        if mapper.import_fixes:
+            print(f"{mapper.import_fixes} enums need an import, fix them manually.")
         if mapper.pyqt6_warnings:
             print(
                 f"{mapper.pyqt6_warnings} converted enums don't exist in PyQt6, these "
@@ -2059,5 +2161,5 @@ if __name__ == "__main__":
         # Files that failed may still have short enums
         if mapper.failed and (args.check or args.write):
             sys.exit(1)
-        if args.check and (changes or mapper.manual_fixes):
+        if args.check and (changes or mapper.manual_fixes or mapper.import_fixes):
             sys.exit(1)

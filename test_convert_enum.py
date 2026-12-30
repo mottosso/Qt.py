@@ -640,11 +640,89 @@ def test_convert_infer_type_checking():
         """
     write_code(code_dir, {"example.py": code})
     proc = convert(code_dir, "--infer", "--write")
-    assert "1 enums changed." in proc.stdout, proc.stderr
-    # QLabel is defined by the else block, but QFrame isn't defined
-    before, _, after = textwrap.dedent(code).rpartition("self.Box")
-    check = f"{before}QLabel.Shape.Box{after}"
+    assert "2 enums changed." in proc.stdout, proc.stderr
+    # QLabel is defined by the else block so only QFrame is imported
+    check = textwrap.dedent(code).replace(
+        "import Qt\n\n", "import Qt\nfrom Qt.QtWidgets import QFrame\n\n"
+    )
+    check = check.replace("self.Box", "QFrame.Shape.Box", 1)
+    check = check.replace("self.Box", "QLabel.Shape.Box", 1)
     assert (code_dir / "example.py").read_text() == check
+
+
+def test_convert_infer_import_package():
+    """`--infer` imports from the same Qt.py the code already uses."""
+    code_dir = TEMPDIR / "import_package"
+    code = "{}\n\n\nclass Frame({}):\n    def method(self):\n        return {}\n"
+    # {import code: the import added, None if the code is not changed}
+    imports = {
+        "from studio.vendor.Qt import QtCore": "from studio.vendor.Qt import QtWidgets",
+        "from .vendor.Qt.QtCore import QTimer": (
+            "from .vendor.Qt.QtWidgets import QFrame"
+        ),
+        "import studio.vendor.Qt": "from studio.vendor.Qt.QtWidgets import QFrame",
+        # Other bindings are only used if Qt.py isn't
+        "import PySide6\nfrom Qt import QtCore": "from Qt import QtWidgets",
+        # What to import isn't known, these are reported
+        "from PySide6.QtCore import QTimer": None,
+        "from PyQt5.Qt import QTimer": None,
+        "from studio.vendor import Qt": None,
+        "try:\n    import Qt\nexcept ImportError:\n    from .vendor import Qt\n"
+        "    import studio.vendor.Qt": None,
+    }
+    files = {
+        f"file_{i}.py": code.format(text, "QFrame", "self.Box")
+        for i, text in enumerate(imports)
+    }
+    write_code(code_dir, files)
+    proc = convert(code_dir, "--infer", "--write")
+    assert "4 enums changed.\n4 enums need an import" in proc.stdout, proc.stderr
+    for i, (text, added) in enumerate(imports.items()):
+        report = "'self.Box' => 'QFrame.Shape.Box' needs an import, fix manually"
+        lineno = text.count("\n") + 6
+        assert (f"'file_{i}.py':{lineno}: {report}" in proc.stdout) == (added is None)
+        value = "self.Box"
+        if added:
+            text = f"{text}\n{added}"
+            module = "QtWidgets." if added.endswith("QtWidgets") else ""
+            value = f"{module}QFrame.Shape.Box"
+        result = (code_dir / f"file_{i}.py").read_text()
+        assert result == code.format(text, "QFrame", value)
+
+    # `--check` fails until they are fixed
+    proc = convert(code_dir, "--infer", "--check")
+    assert proc.returncode == 1, proc.stdout
+    assert "0 enums require changes.\n4 enums need an import" in proc.stdout
+
+
+def test_convert_infer_import_location():
+    """`--infer` adds imports where the code still works."""
+    code_dir = TEMPDIR / "import_location"
+    code_dir.mkdir()
+    new = "from Qt.QtWidgets import QFrame\n"
+    body = "class Frame(QFrame):\n    pass\n\n\nx = 'é', Frame.Box\n"
+    # {filename: (code before the new import, code after it)}
+    files = {
+        # "#!" must be the first line and the coding comment one of the first two
+        "header.py": ("#!/usr/bin/env python\n# coding: latin-1\n", body),
+        "blank.py": ("\n# coding: latin-1\n", body),
+        # The new import is needed before the last import
+        "late.py": (
+            "# coding: latin-1\nfrom Qt.QtCore import QTimer\n",
+            f"{body}from Qt.QtCore import QObject\n",
+        ),
+        # The new import uses the line endings of the file
+        "crlf.py": ("# coding: latin-1\r\n", body.replace("\n", "\r\n")),
+    }
+    for name, (before, after) in files.items():
+        (code_dir / name).write_bytes(f"{before}{after}".encode("latin-1"))
+    proc = convert(code_dir, "--infer", "--write")
+    assert "4 enums changed." in proc.stdout, proc.stderr
+    for name, (before, after) in files.items():
+        after = after.replace("Frame.Box", "QFrame.Shape.Box")
+        new = new.replace("\n", "\r\n") if name == "crlf.py" else new
+        result = (code_dir / name).read_bytes().decode("latin-1")
+        assert result == f"{before}{new}{after}", name
 
 
 def test_convert_infer():
@@ -703,9 +781,9 @@ def test_convert_infer():
 
     proc = convert(code_dir, "--infer", "--write")
     assert proc.returncode == 0, proc.stderr
-    assert "1 enums changed." in proc.stdout
+    assert "4 enums changed." in proc.stdout
 
-    # The module is already imported
+    # The module is already imported so no import is added
     assert (code_dir / "module_imported.py").read_text() == textwrap.dedent(
         """\
         from Qt import QtWidgets
@@ -716,6 +794,54 @@ def test_convert_infer():
                 return QtWidgets.QFrame.Shape.Box
         """
     )
-    # The others need a new import so they are not changed
-    for name in ("style_a.py", "style_b.py", "no_imports.py"):
-        assert "Shape.Box" not in (code_dir / name).read_text()
+    # Known gap: astroid can't infer the class of instances created from
+    # Qt.py classes, so `widget.Box` is left for the --partial check.
+    assert (code_dir / "no_imports.py").read_text() == textwrap.dedent(
+        """\
+        from Qt.QtWidgets import QFrame
+        class Frame(QFrame):
+            def method(self):
+                return QFrame.Shape.Box
+
+
+        widget = QFrame()
+        print(widget.Box)
+        """
+    )
+    assert (code_dir / "style_a.py").read_text() == textwrap.dedent(
+        """\
+        from Qt import QtCore
+        from Qt import QtWidgets
+
+
+        class Tree(QtWidgets.QTreeWidget):
+            def method(self):
+                return QtWidgets.QTreeWidget.Shape.Box
+        """
+    )
+    # Only the Qt class attribute is converted. Function calls, user
+    # defined attributes and non-Qt classes are left alone.
+    assert (
+        (code_dir / "style_b.py")
+        .read_text()
+        .startswith(
+            textwrap.dedent(
+                """\
+            from Qt.QtCore import QObject
+            from Qt.QtWidgets import QFrame
+
+
+            class Frame(QFrame):
+                def method(self):
+                    return QFrame.Shape.Box, self.widget().Box
+
+
+            class Own(QFrame):
+                Box = 5
+
+                def method(self):
+                    return self.Box
+            """
+            )
+        )
+    )

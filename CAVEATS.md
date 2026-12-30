@@ -324,7 +324,9 @@ f-strings are not skipped because they can contain code.
 
 To automatically fix many of those cases add `--infer`. This uses [astroid](https://pypi.org/project/astroid/)
 (`pip3 install Qt.py[convert]`) to infer the class of objects like `self` and converts
-`self.Box` inside a `QFrame` subclass to `QFrame.Shape.Box`. Enums that need a
-new import are not converted. astroid doesn't use type annotations and can't inspect
+`self.Box` inside a `QFrame` subclass to `QFrame.Shape.Box`, adding any imports
+the change requires. If it's not clear what to import, for example if the file only
+imports PySide6, the enum is reported and makes `--check` fail but is not
+converted. astroid doesn't use type annotations and can't inspect
 compiled modules, so objects like annotated function arguments are still left
 for `--partial`.
