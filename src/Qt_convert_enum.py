@@ -138,6 +138,7 @@ class QtEnumConverter:
         if content is None:
             return 0
 
+        relative_path = filepath.relative_to(root)
         changes = 0
         # Loop over all the keys in 'self.enum_map'. Perform a replacement in the
         # 'content' for each of them.
@@ -161,7 +162,6 @@ class QtEnumConverter:
                 assert new_content == content
                 continue
             assert new_content != content
-            relative_path = filepath.relative_to(root)
             q = "'"
             print(f"{q}{relative_path}{q}: Replace {q}{k}{q} => {q}{v}{q} ({n})")
             content = new_content
@@ -171,7 +171,13 @@ class QtEnumConverter:
         if dry_run or not changes:
             return changes
 
-        filepath.write_bytes(content.encode(encoding))
+        try:
+            filepath.write_bytes(content.encode(encoding))
+        except OSError as error:
+            # For example read-only files, the other files can still be converted
+            self.failed.add(relative_path)
+            print(f"Failed to save {relative_path}: {error}", file=sys.stderr)
+            return 0
         return changes
 
     def find_partials(self, filepath: Path, root: Path) -> int:
@@ -439,7 +445,7 @@ if __name__ == "__main__":
         if mapper.failed:
             print(f"{len(mapper.failed)} files failed and may still have short enums.")
         # Files that failed may still have short enums
-        if mapper.failed and args.check:
+        if mapper.failed and (args.check or args.write):
             sys.exit(1)
         if args.check and changes:
             sys.exit(1)

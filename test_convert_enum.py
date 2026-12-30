@@ -188,7 +188,7 @@ def test_convert_encoding():
         (code_dir / name).write_bytes(data)
 
     proc = convert(code_dir, "--write")
-    assert proc.returncode == 0, proc.stderr
+    assert proc.returncode == 1, proc.stderr
     assert "3 enums changed." in proc.stdout
     for name, data in files.items():
         if name in ("invalid.py", "unknown.py"):
@@ -213,6 +213,25 @@ def test_check_failed_files():
         proc = convert(code_dir, "--check", *args)
         assert proc.returncode == 1, (args, proc.stderr)
         assert f"1 {summary}" in proc.stdout
+
+
+def test_write_read_only():
+    """A file that can't be saved doesn't stop the others from being converted."""
+    code_dir = TEMPDIR / "read_only"
+    code = "QFrame.Box\n"
+    write_code(code_dir, {"a.py": code, "b.py": code, "c.py": code})
+    path = code_dir / "b.py"
+    path.chmod(0o444)
+    try:
+        proc = convert(code_dir, "--write")
+    finally:
+        path.chmod(0o666)
+    assert proc.returncode == 1, proc.stderr
+    assert "Failed to save b.py" in proc.stderr
+    assert "2 enums changed.\n1 files failed" in proc.stdout
+    for name in ("a.py", "c.py"):
+        assert (code_dir / name).read_text() == "QFrame.Shape.Box\n"
+    assert path.read_text() == code
 
 
 def test_convert_similar_names():
