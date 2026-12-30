@@ -28,7 +28,7 @@ def tearDownModule():
     shutil.rmtree(TEMPDIR)
 
 
-def convert(*args):
+def convert(*args, env=None):
     """Run Qt_convert_enum.py."""
     cmd = [sys.executable, str(CODE_PATH)]
     cmd.extend(str(arg) for arg in args)
@@ -37,6 +37,7 @@ def convert(*args):
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         universal_newlines=True,
+        env={**os.environ, **(env or {})},
     )
 
 
@@ -242,6 +243,17 @@ def test_convert_similar_names():
     assert "1 enums changed." in proc.stdout
     code = (code_dir / "example.py").read_text()
     assert code == "QFrame_Box = QFrame.Shape.Box\n"
+
+
+def test_output_encoding():
+    """Code the output's encoding doesn't support doesn't raise an error."""
+    code_dir = TEMPDIR / "output_encoding"
+    code_dir.mkdir()
+    path = code_dir / "example.py"
+    path.write_bytes("self.Box  # \u65e5\n".encode("utf-8"))
+    proc = convert(path, "--partial", "-v", env={"PYTHONIOENCODING": "ascii"})
+    assert proc.returncode == 0, proc.stderr
+    assert "self.Box  # \\u65e5\n1 partial enums found." in proc.stdout
 
 
 def test_virtual_environment():

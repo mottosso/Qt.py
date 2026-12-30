@@ -407,6 +407,10 @@ if __name__ == "__main__":
 
     args = parse_args()
 
+    # The output can include any text in the code, but on windows the encoding of
+    # redirected output may not support it
+    sys.stdout.reconfigure(errors="backslashreplace")  # type: ignore[union-attr]
+
     # Merge the quiet and verbosity arguments
     args.verbosity -= args.quiet
 
