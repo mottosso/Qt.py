@@ -321,3 +321,10 @@ you possible code that you will need to manually fix.
 
 Enums in comments and strings are also converted. Add `--code-only` to skip them.
 f-strings are not skipped because they can contain code.
+
+To automatically fix many of those cases add `--infer`. This uses [astroid](https://pypi.org/project/astroid/)
+(`pip3 install Qt.py[convert]`) to infer the class of objects like `self` and converts
+`self.Box` inside a `QFrame` subclass to `QFrame.Shape.Box`. Enums that need a
+new import are not converted. astroid doesn't use type annotations and can't inspect
+compiled modules, so objects like annotated function arguments are still left
+for `--partial`.

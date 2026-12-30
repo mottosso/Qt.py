@@ -2,7 +2,7 @@
 
 Converts code using the baked ENUM_DATA with the Qt binding and Qt.py imports
 blocked, like a python environment without any Qt binding installed.
-Run using `tox -e convert`.
+Requires astroid, run using `tox -e convert`.
 """
 
 import json
@@ -67,8 +67,9 @@ def write_code(code_dir, files):
 
 def test_python_version():
     """An unsupported python version shows an error instead of running."""
+    # astroid is blocked as it also checks the python version when imported
     code = (
-        "import runpy, sys; "
+        "import runpy, sys; sys.modules['astroid'] = None; "
         "sys.version_info = (3, 8, 20); "
         "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
     )
@@ -225,6 +226,54 @@ def test_blocked():
     assert "import of Qt halted" in proc.stderr
 
 
+def test_convert():
+    """Convert short enums using the baked ENUM_DATA."""
+    code_dir = TEMPDIR / "convert"
+    write_code(
+        code_dir,
+        {
+            "widget.py": """\
+                from Qt import QtCore
+                from Qt.QtWidgets import QFrame
+
+
+                class Frame(QFrame):
+                    def method(self):
+                        self.setFrameShape(self.Box)
+                        return QtCore.Qt.AlignLeft | QtCore.Qt.AlignTop
+
+                    def is_middle(self, event):
+                        return event.button() == QtCore.Qt.MidButton
+                """
+        },
+    )
+
+    proc = convert(code_dir, "--infer", "--write", "--check")
+    assert proc.returncode == 1, proc.stderr
+    assert "4 enums changed." in proc.stdout
+    # Qt.MidButton was removed from Qt6, it uses the Qt6 name not MidButton
+    assert (code_dir / "widget.py").read_text() == textwrap.dedent(
+        """\
+        from Qt import QtCore
+        from Qt.QtWidgets import QFrame
+
+
+        class Frame(QFrame):
+            def method(self):
+                self.setFrameShape(QFrame.Shape.Box)
+                return QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignTop
+
+            def is_middle(self, event):
+                return event.button() == QtCore.Qt.MouseButton.MiddleButton
+        """
+    )
+
+    # Converted code doesn't need any more changes
+    proc = convert(code_dir, "--infer", "--check")
+    assert proc.returncode == 0, proc.stdout
+    assert "0 enums require changes." in proc.stdout
+
+
 def test_convert_no_qt6():
     """Enums without a Qt6 equivalent are reported but not converted."""
     code_dir = TEMPDIR / "no_qt6"
@@ -235,7 +284,7 @@ def test_convert_no_qt6():
 
         class Printer(QPrinter):
             def method(self):
-                self.setPageSize(QPrinter.PageSize.A4)
+                self.setPageSize(self.A4)
                 return QPrinter.A4, QPrinter.A4, QtCore.Qt.MidButton
 
 
@@ -249,6 +298,7 @@ def test_convert_no_qt6():
         "has no Qt6 equivalent, fix manually: use QPageSize(QPageSize.PageSizeId.A4)\n"
     )
     report = f"'example.py':8: 'QPrinter.A4' {msg}" * 2
+    infer_report = f"'example.py':7: 'self.A4' (QPrinter.A4) {msg}"
     summary = "enums have no Qt6 equivalent and need to be fixed manually."
 
     # `--check` includes the enums that need to be fixed manually
@@ -259,20 +309,22 @@ def test_convert_no_qt6():
         "'example.py':12: 'Qt.WA_MacNoClickThrough' has no Qt6 equivalent, "
         "fix manually\n"
     ) in proc.stdout
+    assert "self.A4" not in proc.stdout
     assert f"1 enums require changes.\n3 {summary}" in proc.stdout
 
-    proc = convert(code_dir, "--write", "--check")
+    proc = convert(code_dir, "--infer", "--write", "--check")
     assert proc.returncode == 1, proc.stderr
     assert report in proc.stdout
-    assert f"1 enums changed.\n3 {summary}" in proc.stdout
+    assert proc.stdout.count(infer_report) == 1
+    assert f"1 enums changed.\n4 {summary}" in proc.stdout
     # Only MidButton is converted
     check = textwrap.dedent(code).replace("MidButton", "MouseButton.MiddleButton")
     assert (code_dir / "example.py").read_text() == check
 
     # They are still reported until they are fixed
-    proc = convert(code_dir, "--check")
+    proc = convert(code_dir, "--infer", "--check")
     assert proc.returncode == 1, proc.stderr
-    assert f"0 enums require changes.\n3 {summary}" in proc.stdout
+    assert f"0 enums require changes.\n4 {summary}" in proc.stdout
 
 
 def test_convert_pyqt6_missing():
@@ -285,7 +337,7 @@ def test_convert_pyqt6_missing():
 
         class File(QFile):
             def method(self):
-                return QFile.NoOptions
+                return self.NoOptions
 
 
         areas = QtCore.Qt.DockWidgetArea_Mask, QtCore.Qt.AlignLeft
@@ -301,7 +353,7 @@ def test_convert_pyqt6_missing():
         "'example.py':11: Warning: 'Qt.PenStyle.MPenStyle' doesn't exist in PyQt6\n",
     ]
 
-    proc = convert(code_dir, "--write", "--check")
+    proc = convert(code_dir, "--infer", "--write", "--check")
     assert proc.returncode == 1, proc.stderr
     for warning in warnings:
         assert proc.stdout.count(warning) == 1, proc.stdout
@@ -309,7 +361,7 @@ def test_convert_pyqt6_missing():
     assert "4 enums changed.\n3 converted enums don't exist in PyQt6" in proc.stdout
     check = textwrap.dedent(code)
     for old, new in (
-        ("QFile.NoOptions", "QFile.MemoryMapFlags.NoOptions"),
+        ("self.NoOptions", "QFile.MemoryMapFlags.NoOptions"),
         ("Qt.DockWidgetArea_Mask", "Qt.DockWidgetArea.DockWidgetArea_Mask"),
         ("Qt.AlignLeft", "Qt.AlignmentFlag.AlignLeft"),
         ("Qt.MPenStyle", "Qt.PenStyle.MPenStyle"),
@@ -318,9 +370,41 @@ def test_convert_pyqt6_missing():
     assert (code_dir / "example.py").read_text() == check
 
     # Fully qualified enums don't show the warning
-    proc = convert(code_dir, "--check")
+    proc = convert(code_dir, "--infer", "--check")
     assert proc.returncode == 0, proc.stdout
     assert proc.stdout == "0 enums require changes.\n"
+
+
+def test_convert_infer_fstring():
+    """`--infer` doesn't modify unrelated code for enums in f-strings.
+
+    Before python 3.12 the location of code in multi-line f-strings can be wrong.
+    """
+    code_dir = TEMPDIR / "infer_fstring"
+    code = textwrap.dedent(
+        """\
+        from Qt.QtWidgets import QFrame
+
+
+        class Frame(QFrame):
+            def method(self):
+                print(f"{self.Box} {self.Box:>4}")
+                return f'''
+          {self.Box} text
+        {self.Panel}''', self.Box, self . Panel
+        """
+    )
+    write_code(code_dir, {"example.py": code})
+    proc = convert(code_dir, "--infer", "--write")
+    assert proc.returncode == 0, proc.stderr
+    result = (code_dir / "example.py").read_text()
+
+    # Enums that can be located are converted
+    assert 'print(f"{QFrame.Shape.Box} {QFrame.Shape.Box:>4}")' in result
+    assert "''', QFrame.Shape.Box, QFrame.Shape.Panel\n" in result
+    # The others are either converted or left for the --partial check
+    result = result.replace("QFrame.Shape.", "self.")
+    assert result == code.replace("self . Panel", "self.Panel")
 
 
 def test_convert_code_only():
@@ -400,7 +484,7 @@ def test_convert_encoding():
     for name, data in files.items():
         (code_dir / name).write_bytes(data)
 
-    proc = convert(code_dir, "--write")
+    proc = convert(code_dir, "--infer", "--write")
     assert proc.returncode == 1, proc.stderr
     assert "3 enums changed." in proc.stdout
     for name, data in files.items():
@@ -422,10 +506,13 @@ def test_check_failed_files():
     write_code(code_dir, {"syntax.py": "x = (\n"})
     (code_dir / "encoding.py").write_bytes(b"x = '\xe9'\n")
     summary = "files failed and may still have short enums."
+    # A file that fails more than once is only counted once
     for args, count in (
         ([], 1),
         (["--partial"], 1),
         (["--code-only"], 2),
+        (["--infer"], 2),
+        (["--infer", "--code-only"], 2),
     ):
         proc = convert(code_dir, "--check", *args)
         assert proc.returncode == 1, (args, proc.stderr)
@@ -527,3 +614,108 @@ def test_target():
     proc = convert(path, "--partial", "--write")
     assert proc.returncode == 2
     assert "can't be used with --write" in proc.stderr
+
+
+def test_convert_infer_type_checking():
+    """`--infer` doesn't use names only imported for type checking."""
+    code_dir = TEMPDIR / "type_checking"
+    code = """\
+        import typing
+        import Qt
+
+        if typing.TYPE_CHECKING:
+            from Qt.QtWidgets import QFrame, QLabel
+        else:
+            QLabel = Qt.QtWidgets.QLabel
+
+
+        class Frame(Qt.QtWidgets.QFrame):
+            def method(self):
+                return self.Box
+
+
+        class Label(Qt.QtWidgets.QLabel):
+            def method(self):
+                return self.Box
+        """
+    write_code(code_dir, {"example.py": code})
+    proc = convert(code_dir, "--infer", "--write")
+    assert "1 enums changed." in proc.stdout, proc.stderr
+    # QLabel is defined by the else block, but QFrame isn't defined
+    before, _, after = textwrap.dedent(code).rpartition("self.Box")
+    check = f"{before}QLabel.Shape.Box{after}"
+    assert (code_dir / "example.py").read_text() == check
+
+
+def test_convert_infer():
+    """Test using astroid to convert enums accessed from instances."""
+    code_dir = TEMPDIR / "infer"
+    write_code(
+        code_dir,
+        {
+            "style_a.py": """\
+                from Qt import QtCore
+
+
+                class Tree(QtWidgets.QTreeWidget):
+                    def method(self):
+                        return self.Box
+                """,
+            "style_b.py": """\
+                from Qt.QtCore import QObject
+
+
+                class Frame(QFrame):
+                    def method(self):
+                        return self.Box, self.widget().Box
+
+
+                class Own(QFrame):
+                    Box = 5
+
+                    def method(self):
+                        return self.Box
+
+
+                class Other:
+                    def method(self):
+                        return self.Box
+                """,
+            "module_imported.py": """\
+                from Qt import QtWidgets
+
+
+                class Frame(QtWidgets.QFrame):
+                    def method(self):
+                        return self.Box
+                """,
+            "no_imports.py": """\
+                class Frame(QFrame):
+                    def method(self):
+                        return self.Box
+
+
+                widget = QFrame()
+                print(widget.Box)
+                """,
+        },
+    )
+
+    proc = convert(code_dir, "--infer", "--write")
+    assert proc.returncode == 0, proc.stderr
+    assert "1 enums changed." in proc.stdout
+
+    # The module is already imported
+    assert (code_dir / "module_imported.py").read_text() == textwrap.dedent(
+        """\
+        from Qt import QtWidgets
+
+
+        class Frame(QtWidgets.QFrame):
+            def method(self):
+                return QtWidgets.QFrame.Shape.Box
+        """
+    )
+    # The others need a new import so they are not changed
+    for name in ("style_a.py", "style_b.py", "no_imports.py"):
+        assert "Shape.Box" not in (code_dir / name).read_text()

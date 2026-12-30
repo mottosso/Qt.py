@@ -28,6 +28,11 @@ Only enums accessed from a Qt class name like `QFrame.Box` are converted. Add
 Comments and strings are also converted. Add `--code-only` to skip them. f-strings
 are not skipped as they can contain code.
 
+Add the `--infer` argument to also use astroid's type inference to convert
+enums accessed from instances or subclasses of Qt classes, for example
+`self.Box` inside a `QFrame` subclass becomes `QFrame.Shape.Box`. Enums that
+need a new import are not converted. Requires `pip install Qt.py[convert]`.
+
 Use `--show map` to print every short enum and the fully qualified enum it is
 converted to.
 
@@ -95,8 +100,15 @@ import re
 import sys
 import tokenize
 import zlib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+
+try:
+    import astroid
+    from astroid import bases, nodes
+except ImportError:
+    astroid = None
 
 
 # Enums Qt6 moved or renamed: {old enum: (new module, new enum, suggestion)}. Code
@@ -151,6 +163,20 @@ PYQT6_MISSING = {
 }
 
 
+@dataclass
+class Replacement:
+    """A single line text replacement in python code.
+
+    Columns are utf-8 byte offsets to match the `col_offset` of ast nodes.
+    """
+
+    lineno: int
+    start_col: int
+    end_col: int
+    search: str
+    rep: str
+
+
 def split_code(content: str) -> list:
     """Split python code into a list of `(text, is_code)`.
 
@@ -160,7 +186,7 @@ def split_code(content: str) -> list:
 
     Raises tokenize.TokenError or SyntaxError if content isn't valid python.
     """
-    # Only split on "\n", str.splitlines also splits on characters like "\x0c"
+    # Only split on "\n", like apply_replacements
     lines = re.findall(r"[^\n]*\n|[^\n]+$", content)
     # The index in content that each line starts at
     line_starts = [0]
@@ -185,6 +211,29 @@ def split_code(content: str) -> list:
     return ret
 
 
+def apply_replacements(content: str, replacements: list) -> str:
+    """Return content with all Replacements applied."""
+    # Unlike str.splitlines, only split on "\n" so line numbers match astroid's.
+    # Each line keeps its "\n", the last line may not have one: "a\nb" -> ["a\n", "b"]
+    lines = re.findall(r"[^\n]*\n|[^\n]+$", content)
+    # Apply from the end of the file so the location of the remaining
+    # replacements are not changed.
+    replacements = sorted(
+        replacements, key=lambda r: (r.lineno, r.start_col), reverse=True
+    )
+    for rep in replacements:
+        index = rep.lineno - 1
+        line = lines[index].encode("utf-8")
+        found = line[rep.start_col : rep.end_col].decode("utf-8")
+        if found != rep.search:
+            raise ValueError(
+                f"Line {rep.lineno}: expected {rep.search!r} but found {found!r}"
+            )
+        line = line[: rep.start_col] + rep.rep.encode("utf-8") + line[rep.end_col :]
+        lines[index] = line.decode("utf-8")
+    return "".join(lines)
+
+
 def qt_for_binding(binding):
     """Import Qt module with the requested binding."""
     os.environ["QT_PREFERRED_BINDING"] = binding
@@ -207,8 +256,17 @@ class QtEnumConverter:
     # The Qt binding the converted enum names must exist in
     QT6_BINDING = "PySide6"
 
-    def __init__(self, verbosity=0, ignored: str = DEFAULT_IGNORED, code_only=False):
+    def __init__(
+        self,
+        verbosity=0,
+        ignored: str = DEFAULT_IGNORED,
+        infer=False,
+        code_only=False,
+    ):
+        if infer and astroid is None:
+            raise RuntimeError("astroid must be installed to use infer.")
         self.ignored = ignored.split(",")
+        self.infer = infer
         # Skip enums in comments and strings
         self.code_only = code_only
         # Qt.py using QT5_BINDING and the QT6_BINDING package, only imported when
@@ -226,7 +284,10 @@ class QtEnumConverter:
         # Module level view of all the enums also used to check for naming
         # conflicts where the short name maps to multiple long names.
         self.enum_module: dict[str, dict[str, list[str]]] = {}
-        # Just the enum value names like "Box"
+        # Maps each short enum name to the Qt module it belongs to. Used
+        # when inferring enums.
+        self.enum_module_names: dict[str, str] = {}
+        # Just the enum value names, used to quickly skip unrelated attributes.
         self.enum_names: set[str] = set()
         # Short enum names that don't have a Qt6 equivalent. These are reported
         # instead of being converted to the name in enum_map. The value is the
@@ -348,6 +409,7 @@ class QtEnumConverter:
         self.enum_module.setdefault(module_name, {}).setdefault(short_name, []).append(
             full_name
         )
+        self.enum_module_names[short_name] = module_name
         self.enum_names.add(name)
 
     def enums_for_module(self, module):
@@ -520,7 +582,7 @@ class QtEnumConverter:
                     for match in p.finditer(text) if is_code else ():
                         match_lineno = lineno + text.count("\n", 0, match.start())
                         if k in self.no_qt6:
-                            self.report_no_qt6(relative_path, match_lineno, k)
+                            self.report_no_qt6(relative_path, match_lineno, k, k)
                         else:
                             self.warn_pyqt6(relative_path, match_lineno, v)
                     lineno += text.count("\n")
@@ -543,6 +605,10 @@ class QtEnumConverter:
             # Record the number of enums updated in this file
             changes += n
 
+        if self.infer:
+            content, n = self.infer_enums_in_content(content, filepath, root)
+            changes += n
+
         if dry_run or not changes:
             return changes
 
@@ -555,11 +621,19 @@ class QtEnumConverter:
             return 0
         return changes
 
-    def report_no_qt6(self, relative_path: Path, lineno: int, short_name: str):
-        """Report code using an enum that doesn't have a Qt6 equivalent."""
+    def report_no_qt6(
+        self, relative_path: Path, lineno: int, search: str, short_name: str
+    ):
+        """Report code using an enum that doesn't have a Qt6 equivalent.
+
+        search is the code using it, like `self.A4` for `QPrinter.A4`.
+        """
         self.manual_fixes += 1
         q = "'"
-        msg = f"{q}{short_name}{q} has no Qt6 equivalent, fix manually"
+        name = f"{q}{search}{q}"
+        if short_name != search:
+            name = f"{name} ({short_name})"
+        msg = f"{name} has no Qt6 equivalent, fix manually"
         suggestion = self.suggestion(short_name)
         if suggestion:
             msg = f"{msg}: use {suggestion}"
@@ -579,6 +653,195 @@ class QtEnumConverter:
         if suggestion:
             msg = f"{msg}: {suggestion}"
         print(f"{q}{relative_path}{q}:{lineno}: {msg}")
+
+    def qt_enum_for_class(self, cls_def, attrname: str) -> Optional[str]:
+        """Returns the short enum name for attrname on an astroid ClassDef.
+
+        Walks the inheritance tree breadth first so the closest Qt class is
+        used. Returns None if a non-Qt class in the tree defines attrname.
+        """
+        queue = [cls_def]
+        visited = set()
+        while queue:
+            current = queue.pop(0)
+            if current in visited:
+                continue
+            visited.add(current)
+
+            short_name = f"{current.name}.{attrname}"
+            if short_name in self.enum_map:
+                return short_name
+            if attrname in current.locals or attrname in current.instance_attrs:
+                # The user's code defines this attribute, it's not a Qt enum
+                return None
+
+            for base in current.bases:
+                # Qt.py's modules generally can't be inferred so check the
+                # name the code uses for the base class.
+                if isinstance(base, nodes.Name):
+                    base_name = base.name
+                elif isinstance(base, nodes.Attribute):
+                    base_name = base.attrname
+                else:
+                    base_name = None
+                if base_name and f"{base_name}.{attrname}" in self.enum_map:
+                    return f"{base_name}.{attrname}"
+
+                # Infer the base class so we can keep walking up the tree
+                try:
+                    for inferred in base.infer():
+                        if isinstance(inferred, nodes.ClassDef):
+                            queue.append(inferred)
+                except astroid.InferenceError:
+                    continue
+        return None
+
+    def infer_enums_in_content(self, content: str, filepath: Path, root: Path):
+        """Use astroid inference to convert enums accessed from Qt instances
+        or subclasses of Qt classes. Enums that need a new import are skipped.
+
+        Returns the updated content and the number of enums converted.
+        """
+        relative_path = filepath.relative_to(root)
+        try:
+            module = astroid.parse(content, path=str(filepath))
+        except Exception as error:
+            self.failed.add(relative_path)
+            print(f"Failed to parse {relative_path}: {error}", file=sys.stderr)
+            return content, 0
+
+        # Split into lines keeping their "\n", like apply_replacements
+        lines = re.findall(r"[^\n]*\n|[^\n]+$", content)
+
+        def source(node):
+            """Returns the code of node, or None if its location is wrong.
+
+            Before python 3.12 the location of nodes in multi-line f-strings
+            can be wrong, using it would modify unrelated code.
+            """
+            if node.lineno > len(lines):
+                return None
+            # astroid column offsets are utf-8 byte offsets, not str indexes
+            line = lines[node.lineno - 1].encode("utf-8")
+            code = line[node.col_offset : node.end_col_offset]
+            try:
+                found = astroid.extract_node(code.decode("utf-8"))
+            except (ValueError, astroid.AstroidSyntaxError):
+                return None
+            # Compare the parsed code so differences in formatting are ignored
+            if found.as_string() != node.as_string():
+                return None
+            return code.decode("utf-8")
+
+        replacements = []
+        # The location of each replacement
+        replaced = set()
+        q = "'"
+        for node in module.nodes_of_class(nodes.Attribute):
+            if node.attrname not in self.enum_names:
+                continue
+            # Replacement only supports nodes on a single line
+            if node.lineno != node.end_lineno:
+                continue
+            # Replacing `self.widget().Box` would remove the function call
+            if any(True for _ in node.expr.nodes_of_class(nodes.Call)):
+                continue
+
+            candidates = set()
+            try:
+                inferred_values = list(node.expr.infer())
+            except astroid.InferenceError:
+                continue
+            for inferred in inferred_values:
+                if isinstance(inferred, nodes.ClassDef):
+                    cls_def = inferred
+                elif isinstance(inferred, bases.Instance):
+                    cls_def = inferred._proxied
+                else:
+                    continue
+                short_name = self.qt_enum_for_class(cls_def, node.attrname)
+                if short_name:
+                    candidates.add(short_name)
+
+            # Ambiguous uses are left for the --partial check to report
+            if len(candidates) != 1:
+                continue
+
+            short_name = candidates.pop()
+            search = source(node)
+            if short_name in self.no_qt6:
+                search = search or node.as_string()
+                # "QtCore.Qt.WA_MacNoShadow" -> "Qt.WA_MacNoShadow", those were
+                # already reported by convert_enums_in_file
+                if ".".join(search.split(".")[-2:]) not in self.no_qt6:
+                    self.report_no_qt6(relative_path, node.lineno, search, short_name)
+                continue
+            # If the location is wrong it could also be the location of another
+            # node with the same code. These are left for the --partial check.
+            location = (node.lineno, node.col_offset)
+            if search is None or location in replaced:
+                continue
+            replaced.add(location)
+            full_name = self.enum_map[short_name]
+            module_name = self.enum_module_names[short_name]
+            # "QFrame.Shape.Box" -> "QFrame"
+            cls_name = full_name.split(".")[0]
+
+            # Use the names already accessible to this code
+            if self._is_name_defined(node, cls_name):
+                rep = full_name
+            elif self._is_name_defined(node, module_name):
+                rep = f"{module_name}.{full_name}"
+            else:
+                # This needs a new import, left for the --partial check
+                continue
+
+            if search == rep:
+                continue
+            print(
+                f"{q}{relative_path}{q}:{node.lineno}: Replace "
+                f"{q}{search}{q} => {q}{rep}{q}"
+            )
+            if self.is_pyqt6_missing(full_name):
+                self.warn_pyqt6(relative_path, node.lineno, full_name)
+            replacements.append(
+                Replacement(
+                    node.lineno, node.col_offset, node.end_col_offset, search, rep
+                )
+            )
+
+        return apply_replacements(content, replacements), len(replacements)
+
+    @staticmethod
+    def _is_name_defined(node, name: str) -> bool:
+        """Returns if name is accessible from node. Ignores `import name` so
+        `import Qt` is not mistaken for the `QtCore.Qt` class."""
+        assignments = QtEnumConverter._runtime_assignments(node, name)
+        return bool(assignments) and not any(
+            isinstance(a, nodes.Import) for a in assignments
+        )
+
+    @staticmethod
+    def _runtime_assignments(node, name: str) -> list:
+        """Returns the nodes that define name for node when the code is run.
+
+        This ignores `if TYPE_CHECKING:` blocks as they are never run.
+        """
+
+        def is_type_checking(child):
+            while child.parent:
+                parent = child.parent
+                # The else block is run
+                if isinstance(parent, nodes.If) and child in parent.body:
+                    # `TYPE_CHECKING` or `typing.TYPE_CHECKING`
+                    test = parent.test.as_string()
+                    if test.rpartition(".")[2] == "TYPE_CHECKING":
+                        return True
+                child = parent
+            return False
+
+        _, assignments = node.scope().scope_lookup(node, name)
+        return [a for a in assignments if not is_type_checking(a)]
 
     def find_partials(self, filepath: Path, root: Path) -> int:
         """Find and report potential partial Enum uses
@@ -761,7 +1024,7 @@ def parse_args():
         help="Only report potential enum uses that can not be automatically fixed, "
         "nothing is converted. This can happen if the code accesses enums from the "
         "instance instead of directly from the class name. Can't be used with "
-        "--write.",
+        "--write, see --infer.",
     )
 
     search = parser.add_argument_group(
@@ -779,6 +1042,13 @@ def parse_args():
         action="store_true",
         help="Skip enums in comments and strings. f-strings are not skipped as "
         "they can contain code. Files that aren't valid python are skipped.",
+    )
+    search.add_argument(
+        "--infer",
+        action="store_true",
+        help="Also use astroid's type inference to convert enums accessed from "
+        "instances or subclasses of Qt classes like `self.Box`. Requires astroid "
+        "to be installed.",
     )
 
     mapping = parser.add_argument_group(
@@ -1725,8 +1995,14 @@ if __name__ == "__main__":
         print(json.dumps(dups, indent=4, sort_keys=True))
         sys.exit()
 
+    if args.infer and astroid is None:
+        sys.exit("astroid must be installed to use --infer: pip install Qt.py[convert]")
+
     mapper = QtEnumConverter(
-        verbosity=args.verbosity, ignored=args.ignored, code_only=args.code_only
+        verbosity=args.verbosity,
+        ignored=args.ignored,
+        infer=args.infer,
+        code_only=args.code_only,
     )
     if args.generate:
         mapper.enums_for_qt_py()

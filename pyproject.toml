@@ -32,6 +32,10 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
+# Requirements for `Qt_convert_enum.py --infer`
+convert = [
+    "astroid",
+]
 dev = [
     "mypy==1.19.1",
     "ruff==0.15.0",
