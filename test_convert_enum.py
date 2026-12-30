@@ -245,6 +245,15 @@ def test_convert_similar_names():
     assert code == "QFrame_Box = QFrame.Shape.Box\n"
 
 
+def test_partial_signal():
+    """`--partial` ignores signals and slots, enums have the same name."""
+    code_dir = TEMPDIR / "partial_signal"
+    code = "x = QtCore.Signal(int)\n@QtCore.Slot()\nmethod.Signal\nMyQtCore.Slot\n"
+    write_code(code_dir, {"example.py": code})
+    proc = convert(code_dir, "--partial")
+    assert re.findall(r"line:(\d+)", proc.stdout) == ["3", "4"], proc.stdout
+
+
 def test_output_encoding():
     """Code the output's encoding doesn't support doesn't raise an error."""
     code_dir = TEMPDIR / "output_encoding"

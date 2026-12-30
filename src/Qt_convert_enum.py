@@ -197,10 +197,11 @@ class QtEnumConverter:
 
         if not self.partial_enum:
             # Matches any enum value name after a "." like `self.Box`, but not
-            # names that only start with one like `self.BoxLayout`.
-            # "QFrame.Shape.Box" -> "Box", building r"\.(Box|...)(?!\w)"
+            # names that only start with one like `self.BoxLayout`. `QtCore.Signal`
+            # and `QtCore.Slot` are not enums, but share their name with one.
+            # "QFrame.Shape.Box" -> "Box"
             enums = {v.split(".")[-1] for v in self.enum_map.values()}
-            self.partial_enum = re.compile(rf"\.({'|'.join(enums)})(?!\w)")
+            self.partial_enum = re.compile(rf"(?<!\bQtCore)\.({'|'.join(enums)})(?!\w)")
 
         # Read the content
         content, _ = self.read_file(filepath, root)
