@@ -203,6 +203,18 @@ def test_convert_encoding():
     assert "Failed to read invalid.py" in proc.stderr
 
 
+def test_check_failed_files():
+    """`--check` doesn't pass if a file couldn't be checked."""
+    code_dir = TEMPDIR / "failed_files"
+    code_dir.mkdir()
+    (code_dir / "encoding.py").write_bytes(b"x = '\xe9'\n")
+    summary = "files failed and may still have short enums."
+    for args in ([], ["--partial"]):
+        proc = convert(code_dir, "--check", *args)
+        assert proc.returncode == 1, (args, proc.stderr)
+        assert f"1 {summary}" in proc.stdout
+
+
 def test_convert_similar_names():
     """The "." in an enum name only matches a "."."""
     code_dir = TEMPDIR / "similar_names"

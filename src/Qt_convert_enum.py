@@ -62,6 +62,8 @@ class QtEnumConverter:
         # Module level view of all the enums also used to check for naming
         # conflicts where the short name maps to multiple long names.
         self.enum_module: dict[str, dict[str, list[str]]] = {}
+        # Files that were not fully checked or saved because of an error
+        self.failed: set[Path] = set()
 
     def enums_for_class(self, cls):
         """Include enums for a specific class."""
@@ -119,6 +121,7 @@ class QtEnumConverter:
             return data.decode(encoding), encoding
         except (SyntaxError, UnicodeDecodeError) as error:
             relative_path = filepath.relative_to(root)
+            self.failed.add(relative_path)
             print(f"Failed to read {relative_path}: {error}", file=sys.stderr)
             return None, None
 
@@ -330,8 +333,9 @@ def parse_args():
     actions.add_argument(
         "--check",
         action="store_true",
-        help="Return 1 if any enums were/require changing. Can be used with "
-        "--write. Use this to check for enum use regression.",
+        help="Return 1 if any enums were/require changing, or if any files could "
+        "not be checked. Can be used with --write. Use this to check for enum use "
+        "regression.",
     )
     actions.add_argument(
         "--partial",
@@ -432,5 +436,10 @@ if __name__ == "__main__":
             print(f"{changes} enums changed.")
         else:
             print(f"{changes} enums require changes.")
+        if mapper.failed:
+            print(f"{len(mapper.failed)} files failed and may still have short enums.")
+        # Files that failed may still have short enums
+        if mapper.failed and args.check:
+            sys.exit(1)
         if args.check and changes:
             sys.exit(1)
