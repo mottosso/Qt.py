@@ -14,10 +14,12 @@ from . import QtQuick as QtQuick
 from . import QtQuickWidgets as QtQuickWidgets
 from . import QtRemoteObjects as QtRemoteObjects
 from . import QtSensors as QtSensors
+from . import QtSerialPort as QtSerialPort
 from . import QtSql as QtSql
 from . import QtStateMachine as QtStateMachine
 from . import QtSvg as QtSvg
 from . import QtTest as QtTest
+from . import QtTextToSpeech as QtTextToSpeech
 from . import QtWebChannel as QtWebChannel
 from . import QtWebSockets as QtWebSockets
 from . import QtWidgets as QtWidgets
