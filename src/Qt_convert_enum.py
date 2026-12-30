@@ -3,6 +3,7 @@
 This script uses PySide2 to build a mapping between short enums and their fully
 qualified enums. It scans a directory of .py files and converts any uses of the
 short form into the fully qualified enum. PySide2 must be importable.
+Requires python 3.9 or newer.
 
 Show how many times a given short enum will be replaced for each file:
     python3 enum_converter.py /path/to/source/code
@@ -197,16 +198,7 @@ class QtEnumConverter:
         # Using os.walk instead of pathlib's walk to support older python's
         for _root, _, files in os.walk(directory):
             root = Path(_root)
-            skip = False
-            for ignore in ignored:
-                if root == ignore:
-                    skip = True
-                    break
-                # `pathlib.Path.is_relative_to` was added in python 3.9
-                if ignore == root or ignore in root.parents:
-                    skip = True
-                    break
-            if skip:
+            if any(root.is_relative_to(ignore) for ignore in ignored):
                 if self.verbosity >= 1:
                     print(f"Ignoring: {root}", file=sys.stderr)
                 continue
@@ -342,6 +334,9 @@ def add_binding_info(data, qt, modules_not_loaded=None):
 
 
 if __name__ == "__main__":
+    if sys.version_info < (3, 9):
+        sys.exit("Qt_convert_enum.py requires python 3.9 or newer.")
+
     args = parse_args()
 
     # Merge the quiet and verbosity arguments

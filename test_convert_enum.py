@@ -55,6 +55,24 @@ def write_code(code_dir, files):
         path.write_text(textwrap.dedent(code))
 
 
+def test_python_version():
+    """An unsupported python version shows an error instead of running."""
+    code = (
+        "import runpy, sys; "
+        "sys.version_info = (3, 8, 20); "
+        "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code, str(CODE_PATH), "--show", "map"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        universal_newlines=True,
+    )
+    assert proc.returncode == 1, proc.stderr
+    assert proc.stderr.strip() == "Qt_convert_enum.py requires python 3.9 or newer."
+    assert not proc.stdout
+
+
 def test_show_map():
     """Test enum map generation for conversion from short to long enums"""
     data = show("map")

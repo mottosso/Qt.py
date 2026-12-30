@@ -254,7 +254,7 @@ There have already been a few short enum name conflicts introduced. `QtGui.QColo
 for example has the enums `QColorSpace.NamedColorSpace.AdobeRgb` with a value of
 3 and `QColorSpace.Primaries.AdobeRgb` with a value of 2. The value doesn't match
 so you may not be passing the value you expect when using short enums. You can use
-the `--show dups` mode of [Qt_convert_enum.py](/Qt_convert_enum.py) to generate a listing of duplicates
+the `--show dups` mode of [Qt_convert_enum.py](src/Qt_convert_enum.py) to generate a listing of duplicates
 currently found in PySide6.
 
 PySide, PyQt4 and older releases of PySide2 and PyQt5 can only use short enums
@@ -267,7 +267,8 @@ the fully qualified enum name. Even if you only plan to support PySide2/6 you ar
 encouraged to use the fully qualified names for future proofing.
 
 To convert existing code from short to fully qualified enum names use the
-[Qt_convert_enum.py](/Qt_convert_enum.py) script included with Qt.py.
+[Qt_convert_enum.py](src/Qt_convert_enum.py) script included with Qt.py. It requires
+python 3.9 or newer.
 
 ```bash
 $ pip3 install Qt.py PySide2

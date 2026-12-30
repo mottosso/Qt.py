@@ -1789,8 +1789,8 @@ if binding("PyQt5") or binding("PyQt6") and sys.version_info < (3, 11):
             os.environ["QT_PREFERRED_BINDING"] = current
 
 
-if binding("PySide6") and sys.version_info >= (3, 7):
-    # Qt_convert_enum.py only runs in python 3.7 or higher
+if binding("PySide6") and sys.version_info >= (3, 9):
+    # Qt_convert_enum.py only runs in python 3.9 or higher
     def test_convert_enum_duplicates():
         """Tests using PySide6 to show enums with duplicate short names"""
         code_path = REPO_ROOT / "src" / "Qt_convert_enum.py"
