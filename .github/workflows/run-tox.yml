@@ -155,6 +155,22 @@ jobs:
         run: |
           tox --skip-missing-interpreters false -e ${{ matrix.test_env }}-examples
 
+  convert:
+    runs-on: ubuntu-22.04
+    env:
+      QT_QPA_PLATFORM: minimal
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Setup tox
+        uses: ./.github/actions/setup-tox
+
+      - name: Run Tox
+        run: |
+          which tox
+          tox --skip-missing-interpreters false -e convert
+
   pip-package:
     # Build and upload pip packages as artifacts so we can inspect them and
     # ensure they are correct for actual release
