@@ -405,24 +405,6 @@ def get_enum(cls, namespace, enum):
     return getattr(cls, enum)
 
 
-def subprocess_run(cmd, **kwargs):
-    """Work around python 3.7 not supporting passing pathlib objects to cmd.
-    TODO: Remove once we drop python 3.7 support.
-    """
-    if sys.version_info < (3, 8) and not isinstance(cmd, str):
-        cmd = [str(c) for c in cmd]
-    return subprocess.run(cmd, **kwargs)
-
-
-def subprocess_check_output(cmd, **kwargs):
-    """Work around python 3.7 not supporting passing pathlib objects to cmd.
-    TODO: Remove once we drop python 3.7 support.
-    """
-    if sys.version_info < (3, 8) and not isinstance(cmd, str):
-        cmd = [str(c) for c in cmd]
-    return subprocess.check_output(cmd, **kwargs)
-
-
 def test_qinstallmessagehandler():
     """QtCompat.qInstallMessageHandler installs a working message handler"""
     from Qt import QtCompat, QtCore
