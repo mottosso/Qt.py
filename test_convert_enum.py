@@ -87,6 +87,15 @@ def test_show_map():
     assert data["QPalette.Background"] == "QPalette.ColorRole.Window"
     # Qt6 renumbered this enum, in PySide6 Tokelau's old value is Slovenia
     assert data["QLocale.Tokelau"] == "QLocale.Country.TokelauCountry"
+    # Enums without a Qt6 equivalent are listed so they aren't converted
+    no_qt6 = data["NO_QT6_EQUIVALENT"]
+    assert "QLocale.Ahom" in no_qt6  # Only the member was removed
+    assert "Qt.WA_MacNoShadow" in no_qt6
+    # Qt6 moved this class to QtSvgWidgets
+    assert "QGraphicsSvgItem.ItemMatrixChange" in no_qt6
+    assert "QGraphicsSvgItem.ItemIsMovable" not in no_qt6
+    assert "Qt.MidButton" not in no_qt6
+    assert "QFrame.Box" not in no_qt6
     # Values that aren't enum members like the running Windows version
     assert "QSysInfo.WindowsVersion" not in data
 
@@ -177,6 +186,54 @@ def test_convert_files():
         2 partial enums found.
         """
     ).format(slash=os.sep)
+
+
+def test_convert_no_qt6():
+    """Enums without a Qt6 equivalent are reported but not converted."""
+    code_dir = TEMPDIR / "no_qt6"
+    code = """\
+        from Qt import QtCore
+        from Qt.QtPrintSupport import QPrinter
+
+
+        class Printer(QPrinter):
+            def method(self):
+                self.setPageSize(QPrinter.PageSize.A4)
+                return QPrinter.A4, QPrinter.A4, QtCore.Qt.MidButton
+
+
+        # Enums can be removed from an enum that still exists
+        QtCore.Qt.WA_MacNoClickThrough
+        # Fully qualified enums are not reported
+        QtCore.Qt.WidgetAttribute.WA_MacNoShadow
+        """
+    write_code(code_dir, {"example.py": code})
+    msg = "has no Qt6 equivalent, fix manually\n"
+    report = f"'example.py':8: 'QPrinter.A4' {msg}" * 2
+    summary = "enums have no Qt6 equivalent and need to be fixed manually."
+
+    # `--check` includes the enums that need to be fixed manually
+    proc = convert(code_dir, "--check")
+    assert proc.returncode == 1, proc.stderr
+    assert report in proc.stdout
+    assert (
+        "'example.py':12: 'Qt.WA_MacNoClickThrough' has no Qt6 equivalent, "
+        "fix manually\n"
+    ) in proc.stdout
+    assert f"1 enums require changes.\n3 {summary}" in proc.stdout
+
+    proc = convert(code_dir, "--write", "--check")
+    assert proc.returncode == 1, proc.stderr
+    assert report in proc.stdout
+    assert f"1 enums changed.\n3 {summary}" in proc.stdout
+    # Only MidButton is converted
+    check = textwrap.dedent(code).replace("MidButton", "MouseButton.MiddleButton")
+    assert (code_dir / "example.py").read_text() == check
+
+    # They are still reported until they are fixed
+    proc = convert(code_dir, "--check")
+    assert proc.returncode == 1, proc.stderr
+    assert f"0 enums require changes.\n3 {summary}" in proc.stdout
 
 
 def test_convert_encoding():

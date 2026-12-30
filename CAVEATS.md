@@ -277,6 +277,17 @@ $ python3 .../Qt_convert_enum.py /path/to/code/directory/to/update
 Short enums removed from Qt6 like `Qt.MidButton` are converted to the alias Qt6
 still has, `Qt.MouseButton.MiddleButton`.
 
+Short enums without a Qt6 equivalent like `Qt.WA_MacNoShadow` or `QPrinter.A4` are
+not converted. They are reported with their line number so you can fix them manually:
+
+```
+'example.py':5: 'Qt.WA_MacNoShadow' has no Qt6 equivalent, fix manually
+'example.py':8: 'QPrinter.A4' has no Qt6 equivalent, fix manually
+```
+
+These make `--check` fail. If the code only runs in Qt5, use
+the fully qualified name `Qt.WidgetAttribute.WA_MacNoShadow` so it's not reported.
+
 This will search every .py file in the directory recursively and list any short
 enums that need replaced in each file. You can also pass a single file. Files that
 can't be read using their encoding are reported and not changed.

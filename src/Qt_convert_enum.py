@@ -14,6 +14,9 @@ Add the `--write` argument to actually modify the files. This does not make
 backups of the files changed. Add `--check` to make the return code 1 if any enums
 were/require changing.
 
+Some short enums have no Qt6 equivalent, like `Qt.WA_MacNoShadow`. These are
+reported with their line number but not converted, they need to be fixed manually.
+
 Only enums accessed from a Qt class name like `QFrame.Box` are converted. Add
 `--partial` to report other possible uses like `self.Box` that need fixing.
 
@@ -41,8 +44,11 @@ PySide6's values are not used to find the Qt6 name. Qt6 renumbered some enums,
 for example PySide2's value for `QLocale.Tokelau` is `QLocale.Slovenia` in
 PySide6, and renaming it to `Slovenia` would silently change the code's behavior.
 Its alias `QLocale.TokelauCountry` is used instead.
-Names without a matching alias keep their PySide2 name. Classes Qt6 moved to
-another module are found using Qt.py's misplaced members.
+Names without a matching alias are recorded as having no Qt6 equivalent. That
+includes enums Qt6 moved or renamed like `QPrinter.PageSize`, as PySide2 may not
+have the new name or the code using it may also need to change. Classes Qt6 moved
+to another module are found using Qt.py's misplaced members. If a class still isn't
+found in PySide6 it can't be checked, so its values keep their PySide2 name.
 
 The converted names are checked against PySide2 and PySide6. They may not exist
 in PyQt5 or PyQt6. For example PyQt doesn't have `Qt.WA_DropSiteRegistered` or its
@@ -105,6 +111,11 @@ class QtEnumConverter:
         self.enum_module: dict[str, dict[str, list[str]]] = {}
         # Just the enum value names like "Box"
         self.enum_names: set[str] = set()
+        # Short enum names that don't have a Qt6 equivalent. These are reported
+        # instead of being converted to the name in enum_map.
+        self.no_qt6: set[str] = set()
+        # The number of uses of no_qt6 enums found when converting files
+        self.manual_fixes = 0
         # Files that were not fully checked or saved because of an error
         self.failed: set[Path] = set()
 
@@ -152,30 +163,37 @@ class QtEnumConverter:
         alias of `Qt.MiddleButton`. Then it's the alias QT6_BINDING still has.
         Only QT5_BINDING's values are compared to find aliases, Qt6 renumbered
         some enums like `QLocale.Country`.
+
+        Returns an empty string if there is no QT6_BINDING equivalent.
         """
         if qt6_cls is None:
             # Unable to check if the enum exists
             return name
         qt6_enum = getattr(qt6_cls, enum_name, None)
         if qt6_enum is None:
-            return name
+            return ""
         if hasattr(qt6_enum, name):
             return name
         for alias in dir(cls):
             obj = getattr(cls, alias, None)
             if type(obj) is type(value) and obj == value and hasattr(qt6_enum, alias):
                 return alias
-        # Removed from QT6_BINDING, converting doesn't make it worse
-        return name
+        return ""
 
     def add_enum(self, module_name, cls_name, enum_name, name, qt6_name=None):
         """Record that `cls_name.name` should become `cls_name.enum_name.qt6_name`.
 
-        qt6_name defaults to name.
+        qt6_name defaults to name. If it's an empty string there is no Qt6
+        equivalent, so uses of the enum are reported but not converted.
         """
         short_name = f"{cls_name}.{name}"
         full_name = f"{cls_name}.{enum_name}.{qt6_name or name}"
         self.enum_map[short_name] = full_name
+        # Like enum_map the last enum added is used
+        if qt6_name == "":
+            self.no_qt6.add(short_name)
+        else:
+            self.no_qt6.discard(short_name)
         self.enum_module.setdefault(module_name, {}).setdefault(short_name, []).append(
             full_name
         )
@@ -231,6 +249,9 @@ class QtEnumConverter:
     def convert_enums_in_file(self, filepath: Path, root: Path, dry_run: bool) -> int:
         """Convert the enums in the given file.
 
+        Returns the number of enums converted. Uses of enums without a Qt6
+        equivalent are reported and added to `self.manual_fixes` instead.
+
         Based on https://stackoverflow.com/a/72658216 by Kristof Mulier
         """
         if not self.enum_map:
@@ -264,6 +285,14 @@ class QtEnumConverter:
             # surrounding k with bounds in the regex pattern, this won't happen.
             p = re.compile(rf"\b{re.escape(k)}\b")
 
+            if k in self.no_qt6:
+                # Conversions don't add or remove lines so these line numbers
+                # match the original file
+                for match in p.finditer(content):
+                    lineno = content.count("\n", 0, match.start()) + 1
+                    self.report_no_qt6(relative_path, lineno, k)
+                continue
+
             # Substitute all occurrences of k (key) in 'content' with v (value). The
             # 'subn()' method returns a tuple (new_string, number_of_subs_made).
             new_content, n = p.subn(v, content)
@@ -288,6 +317,13 @@ class QtEnumConverter:
             print(f"Failed to save {relative_path}: {error}", file=sys.stderr)
             return 0
         return changes
+
+    def report_no_qt6(self, relative_path: Path, lineno: int, short_name: str):
+        """Report code using an enum that doesn't have a Qt6 equivalent."""
+        self.manual_fixes += 1
+        q = "'"
+        msg = f"{q}{short_name}{q} has no Qt6 equivalent, fix manually"
+        print(f"{q}{relative_path}{q}:{lineno}: {msg}")
 
     def find_partials(self, filepath: Path, root: Path) -> int:
         """Find and report potential partial Enum uses
@@ -452,9 +488,9 @@ def parse_args():
     actions.add_argument(
         "--check",
         action="store_true",
-        help="Return 1 if any enums were/require changing, or if any files could "
-        "not be checked. Can be used with --write. Use this to check for enum use "
-        "regression.",
+        help="Return 1 if any enums were/require changing, including those that "
+        "need to be fixed manually, or if any files could not be checked. Can be "
+        "used with --write. Use this to check for enum use regression.",
     )
     actions.add_argument(
         "--partial",
@@ -545,6 +581,8 @@ if __name__ == "__main__":
         else:
             mappings = mapper.enum_module  # type: ignore[assignment]
         add_binding_info(mappings, mapper.qt5, mapper.modules_not_loaded)
+        # These are reported instead of being converted to the mapped name
+        mappings["NO_QT6_EQUIVALENT"] = sorted(mapper.no_qt6)  # type: ignore[assignment]
         print(json.dumps(mappings, indent=4, sort_keys=True))
     else:
         # Search .py files and update to fully qualified enum names
@@ -559,10 +597,15 @@ if __name__ == "__main__":
             print(f"{changes} enums changed.")
         else:
             print(f"{changes} enums require changes.")
+        if mapper.manual_fixes:
+            print(
+                f"{mapper.manual_fixes} enums have no Qt6 equivalent and need to be "
+                "fixed manually."
+            )
         if mapper.failed:
             print(f"{len(mapper.failed)} files failed and may still have short enums.")
         # Files that failed may still have short enums
         if mapper.failed and (args.check or args.write):
             sys.exit(1)
-        if args.check and changes:
+        if args.check and (changes or mapper.manual_fixes):
             sys.exit(1)
