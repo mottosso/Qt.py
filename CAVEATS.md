@@ -293,6 +293,16 @@ converted automatically because the code using the enum may also need to change.
 These make `--check` fail. If the code only runs in Qt5, use
 the fully qualified name `Qt.WidgetAttribute.WA_MacNoShadow` so it's not reported.
 
+A few enums work in PyQt5 and PySide6 but don't exist in PyQt6. These are converted
+and show a warning, you only need to fix them if your code supports PyQt6:
+
+```
+'example.py':9: Warning: 'Qt.DockWidgetArea.DockWidgetArea_Mask' doesn't exist in PyQt6: use AllDockWidgetAreas
+```
+
+The warning is only shown when the enum is converted. Code already using the fully
+qualified name is not checked, and the warnings don't make `--check` fail.
+
 This will search every .py file in the directory recursively and list any short
 enums that need replaced in each file. You can also pass a single file. Files that
 can't be read using their encoding are reported and not changed.

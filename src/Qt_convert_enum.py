@@ -19,6 +19,9 @@ Some short enums have no Qt6 equivalent, like `Qt.WA_MacNoShadow`. These are
 reported with their line number but not converted, they need to be fixed manually.
 If Qt6 moved the enum the report suggests what to use instead, see MOVED_ENUMS.
 
+A few enums are converted to names PySide6 has but PyQt6 doesn't. A warning is
+shown for these when they are converted, see PYQT6_MISSING.
+
 Only enums accessed from a Qt class name like `QFrame.Box` are converted. Add
 `--partial` to report other possible uses like `self.Box` that need fixing.
 
@@ -53,7 +56,8 @@ to another module are found using Qt.py's misplaced members. If a class still is
 found in PySide6 it can't be checked, so its values keep their PySide2 name.
 
 The converted names are checked against PySide2 and PySide6. They may not exist
-in PyQt5 or PyQt6. For example PyQt doesn't have `Qt.WA_DropSiteRegistered` or its
+in PyQt5 or PyQt6, but except for PYQT6_MISSING their short form doesn't exist in
+PyQt5 either. For example PyQt doesn't have `Qt.WA_DropSiteRegistered` or its
 alias `Qt.WA_ForceAcceptDrops`, so both are converted to
 `Qt.WidgetAttribute.WA_DropSiteRegistered` which works in PySide2 and PySide6.
 
@@ -119,6 +123,31 @@ MOVED_ENUMS = {
 }
 
 
+# Enums that work in PyQt5 and PySide6 but don't exist in PyQt6. They are still
+# converted, but show a warning. {"Enum.name": what PyQt6 code should do instead},
+# the class is omitted as subclasses inherit these. test_convert_enum_bindings
+# checks this matches PyQt6.
+_HIGH_DPI = "Qt6 always enables high DPI scaling, only use it in Qt5"
+_MEMORY_MAP = "PyQt6 names the enum MemoryMapFlag"
+_COLOR_SPACE = "use QColorSpace"
+PYQT6_MISSING = {
+    "ApplicationAttribute.AA_DisableHighDpiScaling": _HIGH_DPI,
+    "ApplicationAttribute.AA_EnableHighDpiScaling": _HIGH_DPI,
+    "ApplicationAttribute.AA_UseHighDpiPixmaps": _HIGH_DPI,
+    "ColorSpace.DefaultColorSpace": _COLOR_SPACE,
+    "ColorSpace.sRGBColorSpace": _COLOR_SPACE,
+    "DockWidgetArea.DockWidgetArea_Mask": "use AllDockWidgetAreas",
+    "MatchOption.AnchoredMatchOption": "use AnchorAtOffsetMatchOption",
+    "MemoryMapFlags.MapPrivateOption": _MEMORY_MAP,
+    "MemoryMapFlags.NoOptions": _MEMORY_MAP,
+    "PenCapStyle.MPenCapStyle": "",
+    "PenStyle.MPenStyle": "",
+    "ProcessEventsFlag.X11ExcludeTimers": "",
+    "Property.FontFamily": "use FontFamilies or OldFontFamily",
+    "ToolBarArea.ToolBarArea_Mask": "use AllToolBarAreas",
+}
+
+
 def qt_for_binding(binding):
     """Import Qt module with the requested binding."""
     os.environ["QT_PREFERRED_BINDING"] = binding
@@ -169,6 +198,8 @@ class QtEnumConverter:
         self.manual_fixes = 0
         # Files that were not fully checked or saved because of an error
         self.failed: set[Path] = set()
+        # The number of enums converted to names in PYQT6_MISSING
+        self.pyqt6_warnings = 0
 
     def enums_for_class(self, cls):
         """Include enums for a specific class."""
@@ -426,12 +457,16 @@ class QtEnumConverter:
             # surrounding k with bounds in the regex pattern, this won't happen.
             p = re.compile(rf"\b{re.escape(k)}\b")
 
-            if k in self.no_qt6:
+            if k in self.no_qt6 or self.is_pyqt6_missing(v):
                 # Conversions don't add or remove lines so these line numbers
                 # match the original file
                 for match in p.finditer(content):
                     lineno = content.count("\n", 0, match.start()) + 1
-                    self.report_no_qt6(relative_path, lineno, k)
+                    if k in self.no_qt6:
+                        self.report_no_qt6(relative_path, lineno, k)
+                    else:
+                        self.warn_pyqt6(relative_path, lineno, v)
+            if k in self.no_qt6:
                 continue
 
             # Substitute all occurrences of k (key) in 'content' with v (value). The
@@ -467,6 +502,21 @@ class QtEnumConverter:
         suggestion = self.suggestion(short_name)
         if suggestion:
             msg = f"{msg}: use {suggestion}"
+        print(f"{q}{relative_path}{q}:{lineno}: {msg}")
+
+    @staticmethod
+    def is_pyqt6_missing(full_name: str) -> bool:
+        """Returns if a name like "Qt.PenStyle.MPenStyle" is in PYQT6_MISSING."""
+        return full_name.partition(".")[2] in PYQT6_MISSING
+
+    def warn_pyqt6(self, relative_path: Path, lineno: int, full_name: str):
+        """Warn that code is converted to an enum PyQt6 doesn't have."""
+        self.pyqt6_warnings += 1
+        q = "'"
+        msg = f"Warning: {q}{full_name}{q} doesn't exist in PyQt6"
+        suggestion = PYQT6_MISSING[full_name.partition(".")[2]]
+        if suggestion:
+            msg = f"{msg}: {suggestion}"
         print(f"{q}{relative_path}{q}:{lineno}: {msg}")
 
     def find_partials(self, filepath: Path, root: Path) -> int:
@@ -1646,6 +1696,11 @@ if __name__ == "__main__":
             print(
                 f"{mapper.manual_fixes} enums have no Qt6 equivalent and need to be "
                 "fixed manually."
+            )
+        if mapper.pyqt6_warnings:
+            print(
+                f"{mapper.pyqt6_warnings} converted enums don't exist in PyQt6, these "
+                "need to be fixed manually to support it."
             )
         if mapper.failed:
             print(f"{len(mapper.failed)} files failed and may still have short enums.")

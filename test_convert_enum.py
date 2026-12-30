@@ -275,6 +275,54 @@ def test_convert_no_qt6():
     assert f"0 enums require changes.\n3 {summary}" in proc.stdout
 
 
+def test_convert_pyqt6_missing():
+    """Enums PyQt6 doesn't have are converted and show a warning."""
+    code_dir = TEMPDIR / "pyqt6_missing"
+    code = """\
+        from Qt import QtCore
+        from Qt.QtCore import QFile
+
+
+        class File(QFile):
+            def method(self):
+                return QFile.NoOptions
+
+
+        areas = QtCore.Qt.DockWidgetArea_Mask, QtCore.Qt.AlignLeft
+        QtCore.Qt.MPenStyle
+        """
+    write_code(code_dir, {"example.py": code})
+    warnings = [
+        "'example.py':7: Warning: 'QFile.MemoryMapFlags.NoOptions' doesn't exist in "
+        "PyQt6: PyQt6 names the enum MemoryMapFlag\n",
+        "'example.py':10: Warning: 'Qt.DockWidgetArea.DockWidgetArea_Mask' doesn't "
+        "exist in PyQt6: use AllDockWidgetAreas\n",
+        # Nothing is suggested for this enum
+        "'example.py':11: Warning: 'Qt.PenStyle.MPenStyle' doesn't exist in PyQt6\n",
+    ]
+
+    proc = convert(code_dir, "--write", "--check")
+    assert proc.returncode == 1, proc.stderr
+    for warning in warnings:
+        assert proc.stdout.count(warning) == 1, proc.stdout
+    assert proc.stdout.count("Warning:") == 3
+    assert "4 enums changed.\n3 converted enums don't exist in PyQt6" in proc.stdout
+    check = textwrap.dedent(code)
+    for old, new in (
+        ("QFile.NoOptions", "QFile.MemoryMapFlags.NoOptions"),
+        ("Qt.DockWidgetArea_Mask", "Qt.DockWidgetArea.DockWidgetArea_Mask"),
+        ("Qt.AlignLeft", "Qt.AlignmentFlag.AlignLeft"),
+        ("Qt.MPenStyle", "Qt.PenStyle.MPenStyle"),
+    ):
+        check = check.replace(old, new)
+    assert (code_dir / "example.py").read_text() == check
+
+    # Fully qualified enums don't show the warning
+    proc = convert(code_dir, "--check")
+    assert proc.returncode == 0, proc.stdout
+    assert proc.stdout == "0 enums require changes.\n"
+
+
 def test_convert_from_python():
     """QtEnumConverter can be used without calling load_enums."""
     path = TEMPDIR / "from_python.py"
