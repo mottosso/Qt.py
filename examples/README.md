@@ -14,3 +14,5 @@ If you wish to contribute, make a pull request. Please put your example files in
 
 * [`loadUi`](/examples/loadUi/README.md) - add base instance argument
 * [`QtSiteConfig`](/examples/QtSiteConfig/README.md) - expose additional Qt modules and classes
+* [`QtSiteConfig_platforms`](/examples/QtSiteConfig_platforms/README.md) - expose platform specific Qt members
+* [`convert_enum`](/examples/convert_enum/README.md) - convert short enums to fully qualified enums for Qt6
