@@ -65,10 +65,14 @@ Qt6 are stored as `name=qt6_name` like `MidButton=MiddleButton`. Names without a
 Qt6 equivalent are stored as `name=` like `WA_MacNoShadow=`, or with the full name
 to suggest if Qt6 moved it like `A4=QPageSize.PageSizeId.A4`. Generating it
 requires PySide2 and PySide6 installed in the same python, the tox env
-`membership-enums` generates `.members/enums.json`. Run it on Windows, other
-platforms don't have enums like `QSettings.Registry32Format`. Then update
-ENUM_DATA with:
-    python3 Qt_convert_enum.py --bake .members/enums.json
+`membership-enums` generates `.members/enums.json`.
+
+Some enums only exist on one platform, like `QSettings.Registry32Format` on
+Windows. ENUM_DATA includes the enums of all of them, so don't update it from a
+locally generated file. The `enums-merge` GitHub job merges the enums generated on
+Windows, macOS and Linux and fails if ENUM_DATA doesn't match. Download its `enums`
+artifact and update ENUM_DATA with:
+    python3 Qt_convert_enum.py --bake enums.json
 
 Note: This file can be omitted when vendoring Qt.py.
 """

@@ -52,6 +52,82 @@ jobs:
             .members/
           include-hidden-files: true
 
+  enums:
+    # Generate the enum mapping on the other platforms, some enums only exist on
+    # one of them. The membership job generates it on Linux.
+    strategy:
+      fail-fast: false
+      matrix:
+        # PySide2 doesn't support Apple silicon
+        os: [windows-2022, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      # Used by the membership-enums tox env
+      - name: Setup Python 3.9
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.9'
+
+      # The last python to get setup is the default, this is used to run tox
+      - name: Setup Python 3.10
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.10'
+
+      - name: Install dependencies
+        run: python -m pip install tox tox-uv
+
+      - name: Run Tox
+        run: tox --skip-missing-interpreters false -e membership-enums
+
+      - name: Upload enums
+        uses: actions/upload-artifact@v7
+        with:
+          name: enums-${{ matrix.os }}
+          path: .members/enums.json
+          include-hidden-files: true
+
+  enums-merge:
+    # Merge the enums of each platform and check that ENUM_DATA matches. If it
+    # doesn't, bake the enums.json from the uploaded enums artifact.
+    runs-on: ubuntu-22.04
+    needs: [membership, enums]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Download Linux enums
+        uses: actions/download-artifact@v8
+        with:
+          name: membership-report
+          path: platform-enums/linux
+
+      - name: Download Windows and macOS enums
+        uses: actions/download-artifact@v8
+        with:
+          pattern: enums-*
+          path: platform-enums
+
+      - name: Setup Python 3.10
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.10'
+
+      - name: Merge and check enums
+        run: python membership.py --merge-enums platform-enums/*/enums.json
+
+      - name: Upload merged enums
+        # Upload even if ENUM_DATA is out of date so it can be updated
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: enums
+          path: .members/enums.json
+          include-hidden-files: true
+
   lint:
     runs-on: ubuntu-22.04
     steps:

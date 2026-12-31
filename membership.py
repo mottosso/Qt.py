@@ -5,6 +5,8 @@ import re
 import pkgutil
 import json
 import platform
+import runpy
+import sys
 from argparse import ArgumentParser
 from functools import reduce
 from pprint import pprint
@@ -432,6 +434,64 @@ def flatten_enums(data):
     }
 
 
+def merge_enums(platforms):
+    """Merge the enums.json data generated on each platform.
+
+    Some enums only exist on one platform, like `QSettings.Registry32Format` on
+    Windows. Raises a ValueError if the platforms don't agree on the bindings used
+    or the Qt6 name of an enum.
+    """
+    merged = {}
+    for data in platforms:
+        for module, classes in data.items():
+            if not isinstance(classes, dict):
+                # BINDING_INFO
+                if merged.setdefault(module, classes) != classes:
+                    raise ValueError(f"{module}: {merged[module]} != {classes}")
+                continue
+            for cls, enums in classes.items():
+                for enum_name, names in enums.items():
+                    enum_map = merged.setdefault(module, {}).setdefault(cls, {})
+                    name_map = enum_map.setdefault(enum_name, {})
+                    for name in names:
+                        # "MidButton=MiddleButton" -> "MidButton"
+                        current = name_map.setdefault(name.partition("=")[0], name)
+                        if current != name:
+                            raise ValueError(
+                                f"{module}.{cls}.{enum_name}: {current} != {name}"
+                            )
+
+    # Convert to the same sorted lists of names each platform uses
+    for classes in merged.values():
+        if isinstance(classes, dict):
+            for enums in classes.values():
+                for enum_name, name_map in enums.items():
+                    enums[enum_name] = [name_map[name] for name in sorted(name_map)]
+    return merged
+
+
+def check_merged_enums(paths):
+    """Save the merged enums.json files and check that ENUM_DATA matches them."""
+    merged = merge_enums([read_json(path) for path in paths])
+    write_json(merged, MEMBERSHIP_PATH / "enums.json")
+
+    script = runpy.run_path("src/Qt_convert_enum.py")
+    baked = script["decode_enum_data"](script["ENUM_DATA"])
+    if baked == merged:
+        print("ENUM_DATA matches the merged enums")
+        return
+    print(f"ENUM_DATA: {baked['BINDING_INFO']}, merged: {merged['BINDING_INFO']}")
+    old, new = flatten_enums(baked), flatten_enums(merged)
+    for name in sorted(old ^ new):
+        print("-" if name in old else "+", name)
+    # Show the differences before the error in the CI log
+    sys.stdout.flush()
+    sys.exit(
+        "ENUM_DATA in Qt_convert_enum.py is out of date. Download the enums artifact "
+        "and run: python src/Qt_convert_enum.py --bake enums.json"
+    )
+
+
 if __name__ == "__main__":
     # Parse command line arguments
     parser = ArgumentParser(
@@ -451,12 +511,22 @@ if __name__ == "__main__":
         dest="generate",
         help="Combine generated bindings into common_members",
     )
+    parser.add_argument(
+        "--merge-enums",
+        nargs="+",
+        type=Path,
+        metavar="PATH",
+        help="Merge the enums.json files generated on each platform into "
+        ".members/enums.json and check that Qt_convert_enum.py's ENUM_DATA matches.",
+    )
 
     args = parser.parse_args()
 
     if args.clean:
         clean_common_members()
-    if args.generate:
+    if args.merge_enums:
+        check_merged_enums(args.merge_enums)
+    elif args.generate:
         generate_common_members()
     elif args.binding:
         # Import <binding>
